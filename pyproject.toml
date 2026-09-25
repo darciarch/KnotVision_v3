@@ -12,6 +12,7 @@ dependencies = [
     "numpy",
     "scipy",
     "google-genai>=2.25",
+    "openai>=3.19",
 ]
 
 [project.optional-dependencies]

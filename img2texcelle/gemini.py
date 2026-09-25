@@ -7,16 +7,14 @@ loads google-genai.
 
 One call = one input image + text in, one image out. The API returns JPEG
 only; the model may also return interim "thought" images, which are skipped.
-The key comes from GEMINI_API_KEY or the project's .env and is never written
-anywhere.
+The key comes from GEMINI_API_KEY or the project's .env (apicommon.load_api_key)
+and is never written anywhere.
 """
-
-import mimetypes
-import os
-from pathlib import Path
 
 from google import genai
 from google.genai import errors, types
+
+from .apicommon import GenerationError
 
 # short name -> (model id, largest image size)
 MODELS = {
@@ -25,13 +23,10 @@ MODELS = {
     "lite": ("gemini-3.1-flash-lite-image", "1K"),
 }
 KEY_VAR = "GEMINI_API_KEY"
+PREFIX = "gemini-"  # a model id starting with this is a Gemini model
 TIMEOUT_MS = 600_000  # Pro at 4K can take minutes
 RETRY = dict(attempts=4, initial_delay=5, max_delay=60,
              http_status_codes=[429, 500, 502, 503, 504])
-
-
-class GenerationError(Exception):
-    """The call failed or returned no image."""
 
 
 def resolve_model(name):
@@ -43,36 +38,6 @@ def resolve_model(name):
         if name == model_id:
             return model_id, size
     return name, None
-
-
-def read_env_file(path):
-    """KEY=VALUE pairs of a .env file (blank lines, # comments, `export `
-    and surrounding quotes are handled)."""
-    values = {}
-    for line in Path(path).read_text().splitlines():
-        line = line.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        if line.startswith("export "):
-            line = line[len("export "):]
-        key, value = line.split("=", 1)
-        value = value.strip()
-        if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
-            value = value[1:-1]
-        values[key.strip()] = value
-    return values
-
-
-def load_api_key(root):
-    """The API key from GEMINI_API_KEY, else from <root>/.env."""
-    key = os.environ.get(KEY_VAR, "").strip()
-    env = Path(root) / ".env"
-    if not key and env.is_file():
-        key = read_env_file(env).get(KEY_VAR, "").strip()
-    if not key:
-        raise SystemExit(f"ERROR: no Gemini API key: set {KEY_VAR} in the environment "
-                         f"(export {KEY_VAR}=...) or put a line {KEY_VAR}=... into {env}")
-    return key
 
 
 def make_client(key):
@@ -131,13 +96,3 @@ def edit_image(client, model, image_bytes, mime, prompt, config):
         raise GenerationError("no image returned; " + "; ".join(why))
     return images[-1].data, images[-1].mime_type, text, usage
 
-
-def image_ext(data, mime=None):
-    """File extension from the magic bytes (.jpg / .png), else from the mime
-    type, else .bin: a paid image is always written."""
-    if data[:2] == b"\xff\xd8":
-        return ".jpg"
-    if data[:4] == b"\x89PNG":
-        return ".png"
-    ext = mimetypes.guess_extension(mime) if mime else None
-    return ".jpg" if ext in (".jpe", ".jpeg") else (ext or ".bin")

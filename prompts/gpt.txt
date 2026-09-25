@@ -1,0 +1,48 @@
+Recreate the attached carpet image as a clean, flat 2D digital textile design.
+
+This is a rendering-style conversion only. Preserve the original carpet design exactly.
+
+Preserve exactly:
+
+- the overall composition and proportions
+- every motif and ornament
+- the shape, size, position, spacing, and orientation of every motif
+- the central field
+- all border bands
+- the complete outer border
+- the exact placement of all color regions
+- the same set of exactly 8 colors from the reference
+
+Do not redesign, rearrange, add, remove, simplify, reinterpret, or invent any motifs.
+
+Render the carpet as a clean vector-style textile design with medium detail. Use bold, clearly defined shapes with solid, uniform flat-color fills.
+
+Every visible area of the image must belong to one of the 8 reference colors. Keep all 8 colors clearly distinct from one another.
+
+Color regions must meet with crisp, hard, pixel-sharp boundaries.
+
+Do not introduce additional colors, intermediate shades, gradients, blended transitions, transparency, shading, highlights, shadows, blur, glow, texture, fabric fibers, pile, surface relief, or lighting effects.
+
+Show the carpet from a perfectly straight top-down orthographic view, with the camera perpendicular to the surface.
+
+Keep the carpet perfectly flat, with no perspective, tilt, foreshortening, distortion, or dimensional deformation.
+
+The carpet should fill the entire image frame edge to edge while keeping the complete outer border fully visible on all four sides.
+
+The design must end exactly at the outer border edge.
+
+Show only the carpet design itself. Do not show a floor, wall, room, background, surrounding margin, mockup environment, or any object outside the carpet.
+
+Prioritize reference fidelity above beautification or creative interpretation.
+
+Match the reference as closely as possible in:
+
+- geometry
+- motif shapes
+- motif proportions
+- motif placement
+- border structure
+- spacing
+- color placement
+
+The final result should look like a precise digital textile pattern file prepared for knot-by-knot loom rendering, not a photograph, rug mockup, painting, or newly designed carpet.
