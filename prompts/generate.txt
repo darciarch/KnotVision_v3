@@ -9,4 +9,3 @@ Render it as a clean vector-style graphic with medium detail: bold, simple motif
 The image shows only the carpet design itself.
 
 Also reply with only the 8 hex codes, one per line.
-Portrait orientation, 2:3 aspect ratio, highest available resolution (4K).
