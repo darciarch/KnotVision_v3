@@ -21,3 +21,12 @@ Model	            1K	    2K	    4K      ELO
 Nano Banana Pro	    $0,15	$0,15	$0,25   1101
 Nano Banana 2	    $0,07	$0,10	$0,15   1123 #En iyisi
 Nano Banana 2 Lite	$0,035	yok	    yok     1093
+
+python -m img2texcelle.gen upscale SRC \
+  --prompt FILE \
+  --model pro|flash|lite|<tam model id> \
+  --size 512|1K|2K|4K \
+  --aspect 2:3 \
+  --thinking minimal|high \
+  --seed N \
+  --name NAME
