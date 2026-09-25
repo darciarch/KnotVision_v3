@@ -22,8 +22,9 @@ def project_root():
     return Path(__file__).resolve().parents[1]
 
 
-def data_dir():
-    return project_root() / "data"
+def data_dir(root=None):
+    """<root>/data (default root: `project_root`)."""
+    return (Path(root) if root else project_root()) / "data"
 
 
 @dataclass

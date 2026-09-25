@@ -11,6 +11,7 @@ dependencies = [
     "pillow",
     "numpy",
     "scipy",
+    "google-genai>=2.25",
 ]
 
 [project.optional-dependencies]
@@ -20,6 +21,7 @@ test = ["pytest"]
 img2texcelle = "img2texcelle.cli:main"
 img2texcelle-split = "img2texcelle.split:main"
 img2texcelle-assemble = "img2texcelle.assemble:main"
+img2texcelle-gen = "img2texcelle.gen:main"
 
 [tool.setuptools]
 packages = ["img2texcelle"]

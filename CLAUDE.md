@@ -2,6 +2,8 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
+`turkce_claude.md` is the full Turkish translation of this file, for the developer to read; Claude takes its guidance from this file only. Every change to CLAUDE.md goes into `turkce_claude.md` in the same step, translated: the same sections in the same order, nothing added, shortened or left out; code, commands, flags, file and function names, console output and numbers stay exactly as they are here, comments in code blocks are translated.
+
 ## What this is
 
 `img2texcelle` (a Python package, run as `python -m img2texcelle`) converts a finished carpet design image (jpg/png) into an indexed TIFF or BMP for Texcelle (carpet/weaving CAD). Every palette entry is one yarn, and every pixel is one knot/point. So the output must contain only palette colors, with no speckles, no one-pixel noise, and no in-between blend colors at edges. The user judges results by zooming into the output, and they communicate in Turkish.
@@ -21,7 +23,7 @@ Every run lives in `data/<name>/` (name = source file name without extension): t
 ## Commands
 
 ```bash
-python3 -m venv .venv && .venv/bin/pip install -e ".[test]"   # pillow, numpy, scipy (+ pytest); Arch: system pip is blocked
+python3 -m venv .venv && .venv/bin/pip install -e ".[test]"   # pillow, numpy, scipy, google-genai (+ pytest); Arch: system pip is blocked
 
 # real loom quality: reed (points per m across) / density (rows per m along); the loom's yarn colors are known, so pass them
 .venv/bin/python -m img2texcelle design.jpg --width 200 --height 300 --reed 397 --density 500 --palette "#510A15,#FEF7D4,#D5A556,#774133"
@@ -49,6 +51,15 @@ python3 -m venv .venv && .venv/bin/pip install -e ".[test]"   # pillow, numpy, s
 .venv/bin/python -m img2texcelle.split data/design.jpg --parts 2 --axis lr    # left/right halves (tb = top/bottom)
 .venv/bin/python -m img2texcelle.split data/design.jpg --parts 4 --keep tl    # only the top-left quarter (tl,tr,bl,br)
 .venv/bin/python -m img2texcelle.split data/design.jpg --parts 2 --axis tb --symmetric   # cut on the real mirror axis (medallion off centre: parts differ in size)
+
+# Gemini steps (one paid call each, see "Gemini step"): generate a design, cut its quarter on the real axes,
+# detail and enlarge the quarter, convert it as a piece (the source is already in data/<name>/, so it stays and the BMP lands next to it)
+.venv/bin/python -m img2texcelle.gen generate data/design.jpg                                 # -> data/design/design.jpg + design_api.json
+.venv/bin/python -m img2texcelle.split data/design/design.jpg --parts 4 --keep bl --symmetric # -> data/cropped_images/design/design_bl.png
+.venv/bin/python -m img2texcelle.gen upscale data/cropped_images/design/design_bl.png         # -> data/design_bl_up/design_bl_up.jpg
+.venv/bin/python -m img2texcelle data/design_bl_up/design_bl_up.jpg --width 200 --height 300 --reed 397 --density 500 --palette "..." --format bmp --piece bl
+# another prompt file than prompts/<subcommand>.txt: the path is relative to prompts/
+.venv/bin/python -m img2texcelle.gen upscale data/cropped_images/design/design_bl.png --prompt fom/detail.txt   # prompt: prompts/fom/detail.txt
 ```
 
 `img2texcelle.split` writes lossless PNGs to `data/cropped_images/<name>/<name>_<part>.png`, one folder per source image; a later run on the same image adds to that folder with `_2`, `_3`, ... (nothing is ever overwritten) and the source is left where it is. `--keep` is a comma-separated list of part names (default all). The cut is at the geometric centre; an odd side puts its middle pixel row/column into both parts (a warning is printed), so the parts have the same size. `--symmetric` measures the real mirror axis of each cut axis with `symmetry.measure_axis` (the same measurement the pipeline uses, see step 1) and cuts there: each part runs from the axis to its own edge, so nothing is cropped and the parts differ in size when the axis is off centre (fom: top 3392×2400, bottom 3392×2656; a pixel row/column on the axis goes into both parts). An axis with contrast > 0.7 is not trusted: the warning names the best candidate and the `--shift DX,DY` that forces it, and the cut stays at the centre. `--shift DX,DY` sets the axes by hand (`measure_axis` sign convention: the axis is DX/2 px right and DY/2 px down of the centre; fom top/bottom = `--shift 0,-256`).
@@ -56,6 +67,21 @@ python3 -m venv .venv && .venv/bin/pip install -e ".[test]"   # pillow, numpy, s
 Tuning flags: `--merge` (delta E for merging auto colors, default 6), `--min-area` (knots; default 20 mm² of knots: 4 at 397×500), `--symmetry` (`auto` / `none` / `lr` / `tb` / `both`, default `auto`: `auto` takes an axis with contrast < 0.4, names one between 0.4 and 0.7 in a warning with the flag that forces it, `lr` / `tb` / `both` take the measured axis below 0.9 and the centre above with a warning; one half of a mirror-symmetric design is converted and mirrored onto the other, so opposite motifs are identical; halves that match everywhere are also decided from both together), `--no-average` (never decide an axis from both halves: only the kept part plus a pad is converted, faster, the output changes), `--piece t/b/l/r/tl/tr/bl/br` (the image is that piece of a mirror-symmetric carpet: t/b = the top/bottom half, mirrored on the top/bottom axis, l/r = the left/right half, mirrored on the left/right axis, tl/tr/bl/br = a quarter, mirrored on both; the name is in the image's own orientation, the image is never given rotated; `--width`/`--height` are still the whole carpet's cm, and the piece must have the piece's cm ratio: the top half of 200×300 is 200×150 = 4:3, the left half 100×300 = 1:3, a quarter 100×150 = 2:3; mirroring gives the carpet ratio back and the ratio check runs on the full image; the knot grid is the same as for the whole image; the axis that is not mirrored is neither measured nor used, so a half of a both-ways symmetric carpet converts 51% of the grid and a quarter 27%: give the quarter; every axis is copy-only, `--no-average` is implied; together with a `--symmetry` other than `auto` it is an error), `--part` (write the kept part `<name>_part.png` + `<name>_part.json` instead of the tiff/bmp, for editing; `python -m img2texcelle.assemble <name>_part.png [--format bmp]` mirrors it into `<name>[_N].tiff/bmp` + palette, matching pixels by RGB so an editor's RGB save or palette reorder is fine; a color not in the palette, the reserved black or a wrong size is an error), `--stretch` (fit the design into the given cm size by stretching it, up to 10%; default: `--width` is kept and the height follows the image), `--format` (`tiff` / `bmp`, default `tiff`), `--debug-dir` (writes `regions.png`, the part's label map before cleanup). `--width`, `--height`, `--reed` and `--density` are required.
 
 Only the kept part is converted (see pipeline step 1), so the run time follows the converted share of the grid. fom (3392×5312 at 397×500, 8 yarns), measured 2026-09-17 one run at a time: whole image 178 s (`unmix` 63 s + `unmix_thin_blends` 78 s = 84% of it, `smooth_chroma` 11 s, vote 12 s), `--symmetry both` 91 s (51% converted: the left/right axis is averaged, so both halves are needed; the top/bottom axis is copy-only), `--symmetry both --no-average` 47 s (27%); `assemble` takes a second. `--piece` follows the same rule at the piece's pixel density (fom's bottom-left quarter 1696×2656 with `--piece bl`: 44 s; the bottom half with `--piece b`: 97 s); a piece drawn at the whole image's pixel count costs ~4× (the quarter at 3392×5312: 201 s). The real design's render (3388×5082, 15 yarns) takes 275 s whole, and both axes are averaged so 100% is converted; `--no-average` converts 27%.
+
+## Gemini step (`img2texcelle.gen`)
+
+The source images are made with Gemini (Nano Banana). `python -m img2texcelle.gen generate SRC` turns a source image plus text into a design, `upscale SRC` details and enlarges an existing image (in practice the `split` quarter). Each command makes one API call with one input image (no reference images, no chat: every call is independent; to fix a result, run gen again on the output) and writes one image; the steps are run separately and looked at in between. `split` and the converter are unchanged.
+
+- **Prompt** = the whole text of one file under `prompts/` (plain text, no placeholders; the user writes them): `prompts/<subcommand>.txt` by default, `--prompt FILE` picks another one, the path relative to `prompts/` (`--prompt fom/detail.txt` = `prompts/fom/detail.txt`). Nothing is added to it. A missing file (the error lists the `.txt` files under `prompts/`) or an empty one is an error before any call.
+- **Models**: `--model pro` = `gemini-3-pro-image` (Nano Banana Pro, the default of both subcommands), `flash` = `gemini-3.1-flash-image`, `lite` = `gemini-3.1-flash-lite-image`, or any full model id. There is no "Nano Banana 3 Pro"; `gemini-2.5-flash-image` shuts down on 2026-10-02 and has no short name.
+- **Size and ratio**: `--size` defaults to the model's largest (pro/flash 4K, lite 1K; an unknown id sends none). Without `--aspect` no ratio is sent and the output follows the input's ratio at about the size's pixel area (4K ≈ 17 Mpx); `--aspect 2:3` gives the fixed size (Pro 4K: 3392×5056, the size of fom). `--thinking minimal|high` is only sent when given.
+- **Output**: the API returns JPEG only; the bytes are written unchanged, the extension comes from the magic bytes (`\xff\xd8` → .jpg, `\x89PNG` → .png; otherwise the mime type, never dropped). `data/<name>/<name>.jpg` plus `<name>_api.json`; name = the input's name for `generate`, `<input>_up` for `upscale`, or `--name`; when `data/<name>/` exists `<name>_2`, `_3`, ... are tried, nothing is overwritten. The input is not moved, and the folder is only created once an image came back (no image = an error with the finish reason, block reason and the model's text, nothing written).
+- **Seed**: always sent and recorded. Without `--seed` it is `secrets.randbelow(2**31)`; the API does not return the seed it used, so this is the only way to try a result again. The same seed gives a very close image, not an identical one.
+- **`<name>_api.json`** (format `img2texcelle-api` version 2): subcommand, model id, size / aspect / thinking, seed and `seed_source` (`user` / `random`), the prompt file (`prompt_file`) and the prompt sent, the input's path / size / sha256, the output's path / size / sha256 / mime, the model's text, usage tokens, date, seconds, SDK version. Version 1 files (before 2026-09-25, when `--prompt` was text appended to the template) have `template` and `extra_prompt` instead.
+- **Key**: `GEMINI_API_KEY` from the environment, else from `.env` in the project root (gitignored). It is never printed or written to the JSON.
+- **No pixel alignment**: the model redraws the image, so the output is not pixel-aligned to the input and a mirror axis at the piece's edge can move; look at the output before `--piece`.
+- **Price** (per image, no free tier): Pro 4K $0.24, Flash 4K $0.151.
+- Only `gemini.py` imports `google.genai` (timeout 10 min, 3 retries on 429/5xx); the converter never loads it (a test checks this).
 
 ## Layout
 
@@ -74,7 +100,10 @@ img2texcelle/
   output.py     save_indexed (TIFF/BMP, index 0 reserved, dpi = ppm), write_palette_txt, save_part / load_part (_part.png + _part.json, RGB matching)
   assemble.py   python -m img2texcelle.assemble <name>_part.png: mirror an (edited) part into <name>[_N].tiff/bmp (own argparse)
   split.py      python -m img2texcelle.split: 2/4 parts cut on the mirror axes -> data/cropped_images/<name>/ (own argparse)
-tests/          test_smoke.py (synthetic 2:3 design end to end, --stretch / height-from-image, off-centre axis and scale rules, pad / --no-average, --part + assemble on the odd 79-knot grid, --piece: half/quarter identical to the mirrored full run, other side, rotation, pad rule, cli conflict), test_workspace.py, test_split.py, test_symmetry.py (thresholds, part_region, mirror_piece / centre_axes / rotate_piece for all 8 pieces)
+  gen.py        python -m img2texcelle.gen generate|upscale: prompt file (--prompt, relative to prompts/), seed, one call -> data/<name>/<name>.jpg + <name>_api.json (own argparse)
+  gemini.py     the only API code: MODELS / resolve_model, load_api_key (env, .env), make_client (timeout, retries), build_config, edit_image (skips thought parts), image_ext
+prompts/        generate.txt, upscale.txt: the default gen prompts; other prompt files (plain text) go here too
+tests/          test_smoke.py (synthetic 2:3 design end to end, --stretch / height-from-image, off-centre axis and scale rules, pad / --no-average, --part + assemble on the odd 79-knot grid, --piece: half/quarter identical to the mirrored full run, other side, rotation, pad rule, cli conflict), test_workspace.py, test_split.py, test_symmetry.py (thresholds, part_region, mirror_piece / centre_axes / rotate_piece for all 8 pieces), test_gen.py (fake client, no network: names, prompt file, key never written, thought parts, no image, .env, config fields, seed, the converter never loads the SDK)
 ```
 
 ## Pipeline (`pipeline.convert`)

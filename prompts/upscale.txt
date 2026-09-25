@@ -1,0 +1,11 @@
+Recreate the attached carpet image as a flat digital vector design file. Use the attached image as the exact reference for layout, motifs and colors. Keep the composition, every motif, the position and size of every motif, the symmetry and the 8-color palette identical to the reference. Every element in the reference appears in the output in the same place, same shape and same color.
+
+Camera and composition: perfectly flat top-down orthographic view, camera perpendicular to the surface. The carpet fills the entire frame edge to edge, with the complete outer border visible on all four sides. The design is fully symmetrical.
+
+Style and material: clean flat vector graphic, like a screen-printed pattern chart or a pixel-art knot map. Every area is a solid, uniform, single-tone fill with hard, crisp, pixel-sharp edges. Exactly 8 colors, each clearly distinct from the others in hue and brightness. Uniform flat lighting; each color area is perfectly even from edge to edge.
+
+Detail level: high detail with bold, simplified motif shapes.
+
+The canvas contains only the carpet pattern itself, as a pure 2D graphic design file.
+
+Detail level: high detail, reproduce all fine ornamentation and thin outlines of the reference as crisp solid single-color shapes.

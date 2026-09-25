@@ -1,0 +1,12 @@
+Recreate the attached carpet image as a flat 2D digital textile design file. Keep its content exactly the same and change only the rendering style.
+
+Keep exactly the same: the overall layout, every motif with its shape, size and position, the outer border, and the 8 colors. Each of the 8 colors is a clearly distinct tone, easy to tell apart from every other color.
+
+Show the carpet from a straight top-down orthographic view, with the camera perpendicular to the surface. The carpet is perfectly flat and fills the entire frame edge to edge. The outer border is fully visible on all four sides, and the design ends exactly at the border edge.
+
+Render it as a clean vector-style graphic with medium detail: bold, simple motif shapes made of solid, uniform flat color fills. Every pixel belongs to exactly one of the 8 colors, and neighboring color areas meet with hard, pixel-sharp edges. The surface is smooth and even, like a digital design file prepared for knot-by-knot loom rendering.
+
+The image shows only the carpet design itself.
+
+Also reply with only the 8 hex codes, one per line.
+Portrait orientation, 2:3 aspect ratio, highest available resolution (4K).
