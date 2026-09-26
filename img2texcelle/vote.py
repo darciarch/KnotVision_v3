@@ -62,25 +62,25 @@ def resize_alpha(alpha, size, scale=None, first=(0, 0), crop=(0, 0), in_size=Non
     source px per knot of the whole grid and `first` = (x, y) the
     whole-grid index of the first knot. Defaults: the whole map onto
     `size`."""
-    h, w = alpha.shape[:2]
+    return resize_channels(lambda c: np.ascontiguousarray(alpha[..., c]), alpha.shape[-1],
+                           alpha.shape[:2], size, scale, first, crop, in_size)
+
+
+def resize_channels(channel, k, shape, size, scale=None, first=(0, 0), crop=(0, 0), in_size=None):
+    """`resize_alpha` for `k` maps of `shape` (h, w) made one at a time by
+    `channel(c)` (a contiguous 2-D array: `np.take` copies any other input
+    for every tap), so the stack of maps never has to exist."""
+    h, w = shape
     if scale is None:
         scale = (w / size[0], h / size[1])
     if in_size is None:
         in_size = (w, h)
     ix, kx = area_coeffs(size[0], scale[0], first[0], crop[0], in_size[0])
     iy, ky = area_coeffs(size[1], scale[1], first[1], crop[1], in_size[1])
-    out = np.empty((size[1], size[0], alpha.shape[-1]), dtype=np.float32)
-    for c in range(alpha.shape[-1]):
-        out[..., c] = _pass(_pass(alpha[..., c], ix, kx, 1), iy, ky, 0)
+    out = np.empty((size[1], size[0], k), dtype=np.float32)
+    for c in range(k):
+        out[..., c] = _pass(_pass(channel(c), ix, kx, 1), iy, ky, 0)
     return out
-
-
-def shifted(a, dy, dx):
-    """`a` shifted by (dy, dx) with edge replication."""
-    r = max(abs(dy), abs(dx))
-    p = np.pad(a, r, mode="edge")
-    h, w = a.shape
-    return p[r + dy:r + dy + h, r + dx:r + dx + w]
 
 
 def directional_mean(cov, length=9):
@@ -93,6 +93,7 @@ def directional_mean(cov, length=9):
     """
     h, w, k = cov.shape
     r = length // 2
+    p = np.pad(cov, ((r, r), (r, r), (0, 0)), mode="edge")  # every shift is a view of it
     best_var = np.full((h, w), np.inf, dtype=np.float32)
     best = cov.copy()
     ori = np.zeros((h, w), dtype=np.int8)
@@ -100,7 +101,7 @@ def directional_mean(cov, length=9):
         m = np.zeros_like(cov)
         m2 = np.zeros_like(cov)
         for i in range(-r, r + 1):
-            sh = np.stack([shifted(cov[..., c], i * dy, i * dx) for c in range(k)], -1)
+            sh = p[r + i * dy:r + i * dy + h, r + i * dx:r + i * dx + w]
             m += sh
             m2 += sh * sh
         m /= length
@@ -180,9 +181,10 @@ def vote_knots(alpha, knot_size, sym_lr, sym_tb, geometry=None, count=None):
     """
     geo = geometry or ()
     n = alpha.shape[-1]
-    onehot = np.stack([(alpha.argmax(-1) == k).astype(np.float32) for k in range(n)], -1)
-    hard = mirror_average(resize_alpha(onehot, knot_size, *geo), sym_lr, sym_tb)
-    del onehot
+    top = alpha.argmax(-1)
+    hard = mirror_average(resize_channels(lambda c: (top == c).astype(np.float32), n,
+                                          alpha.shape[:2], knot_size, *geo), sym_lr, sym_tb)
+    del top
     soft = mirror_average(resize_alpha(alpha, knot_size, *geo), sym_lr, sym_tb)
     labels = soft.argmax(-1).astype(np.uint8)
     changed, runs = straighten_runs(labels, soft, hard, count=count)

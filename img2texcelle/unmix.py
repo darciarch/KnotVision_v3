@@ -20,32 +20,44 @@ def unmix(lab, pal_lab, margin=3.0, reach=0):
     between two unrelated colors passes through almost any color (a slightly
     desaturated magenta line is exactly 30% purple + 70% orange), and only
     neighbours can blur into a pixel.
+
+    A pair is only computed for the pixels it can win: a pixel within
+    `margin` of a pure color is never beaten by a mix (the offset is >= 0),
+    and with `reach` only pixels near both colors qualify (the real design's
+    render: 48% of the pixels need no pair at all, 92 s -> 10 s).
     """
     h, w, _ = lab.shape
     k = len(pal_lab)
     px = lab.reshape(-1, 3)
     pairs = [(a, b) for a in range(k) for b in range(a + 1, k)]
     alpha = np.zeros((len(px), k), dtype=np.float32)
+    step = 1_000_000
     near = None
     if reach > 0:
-        nearest = sq_dist(px, pal_lab).argmin(1).reshape(h, w)
+        nearest = np.concatenate([sq_dist(px[s0:s0 + step], pal_lab).argmin(1)
+                                  for s0 in range(0, len(px), step)]).reshape(h, w)
         near = [ndimage.maximum_filter(nearest == c, size=2 * reach + 1).ravel()
                 for c in range(k)]
-    step = 1_000_000
+        del nearest
     for s0 in range(0, len(px), step):
         p = px[s0:s0 + step]
         d = np.sqrt(np.maximum(sq_dist(p, pal_lab), 0))
         best_off = d.min(1) - margin
         best_pair = np.full(len(p), -1, dtype=np.int16)
         best_s = np.zeros(len(p), dtype=np.float32)
+        cand = best_off > 0
         for i, (a, b) in enumerate(pairs):
+            ok = cand if near is None else cand & near[a][s0:s0 + step] & near[b][s0:s0 + step]
+            sel = np.flatnonzero(ok)
+            if not len(sel):
+                continue
+            q = p[sel]
             dv = pal_lab[b] - pal_lab[a]
-            s = np.clip((p - pal_lab[a]) @ dv / (dv @ dv), 0, 1)
-            off = np.linalg.norm(p - (pal_lab[a] + s[:, None] * dv), axis=1)
-            hit = off < best_off
-            if near is not None:
-                hit &= near[a][s0:s0 + step] & near[b][s0:s0 + step]
-            best_off[hit], best_pair[hit], best_s[hit] = off[hit], i, s[hit]
+            s = np.clip((q - pal_lab[a]) @ dv / (dv @ dv), 0, 1)
+            off = np.linalg.norm(q - (pal_lab[a] + s[:, None] * dv), axis=1)
+            hit = off < best_off[sel]
+            j = sel[hit]
+            best_off[j], best_pair[j], best_s[j] = off[hit], i, s[hit]
         out = alpha[s0:s0 + step]
         pure = best_pair < 0
         out[np.nonzero(pure)[0], d.argmin(1)[pure]] = 1.0
@@ -89,6 +101,13 @@ def unmix_thin_blends(alpha, lab, palette, pal_lab, reach=7):
     """
     labels = alpha.argmax(-1)
     changed = 0
+    near = {}
+
+    def near_of(c):
+        if c not in near:
+            near[c] = ndimage.maximum_filter(labels == c, size=reach)
+        return near[c]
+
     for k, pairs in blend_pairs(palette).items():
         mask = labels == k
         wide = ndimage.binary_opening(mask, structure=EIGHT)
@@ -103,18 +122,19 @@ def unmix_thin_blends(alpha, lab, palette, pal_lab, reach=7):
         isolated = thin & ~attached[comp] & ~dense
         best = np.full(labels.shape, np.inf, dtype=np.float32)
         for a, b in pairs:
-            near_a = ndimage.maximum_filter(labels == a, size=reach)
-            near_b = ndimage.maximum_filter(labels == b, size=reach)
-            ok = thin & ((near_a & near_b) | (isolated & (near_a | near_b)))
-            if not ok.any():
+            near_a, near_b = near_of(a), near_of(b)
+            ys, xs = np.nonzero(thin & ((near_a & near_b) | (isolated & (near_a | near_b))))
+            if not len(ys):
                 continue
+            q = lab[ys, xs]
             dv = pal_lab[b] - pal_lab[a]
-            s = np.clip((lab - pal_lab[a]) @ dv / (dv @ dv), 0, 1)
-            off = np.linalg.norm(lab - (pal_lab[a] + s[..., None] * dv), axis=-1)
-            hit = ok & (off < best)
-            best[hit] = off[hit]
-            alpha[hit] = 0.0
-            alpha[hit, a] = 1.0 - s[hit]
-            alpha[hit, b] = s[hit]
-            changed += int(hit.sum())
+            s = np.clip((q - pal_lab[a]) @ dv / (dv @ dv), 0, 1)
+            off = np.linalg.norm(q - (pal_lab[a] + s[:, None] * dv), axis=-1)
+            hit = off < best[ys, xs]
+            y, x = ys[hit], xs[hit]
+            best[y, x] = off[hit]
+            alpha[y, x] = 0.0
+            alpha[y, x, a] = 1.0 - s[hit]
+            alpha[y, x, b] = s[hit]
+            changed += len(y)
     return changed

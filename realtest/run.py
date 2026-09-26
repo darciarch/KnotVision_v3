@@ -1,6 +1,6 @@
 """Run the pipeline on the rendered real designs and compare the outputs.
 
-OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 python -m realtest.run [--jobs N] [DESIGN.bmp ...]
+python -m realtest.run [--jobs N|auto] [DESIGN.bmp ...]
     (default: data/real_designs/*/*.bmp)
 
 Every design is rendered first (`realtest.render`, deterministic), then
@@ -17,8 +17,11 @@ per run, in a fixed order, once all runs are done.
 The renders and every run are each done in a fresh process (a child's
 ru_maxrss starts from its parent's peak, so the parent never renders or
 converts), --jobs N of them at a time; with N > 1 a run's console output
-goes to its run.log only. numpy's threads must be limited on the command
-line (before numpy is imported), or N runs slow each other down.
+goes to its run.log only. --jobs auto (the default) runs as many as the
+available memory holds (MemAvailable minus RESERVE_GB, RUN_PEAK_GB per run),
+at most one per CPU and one per run. The pipeline is single-threaded numpy,
+so the children get OMP_NUM_THREADS=1 and OPENBLAS_NUM_THREADS=1 unless
+they are set.
 """
 
 import argparse
@@ -44,6 +47,8 @@ from . import compare, render
 OUT_ROOT = "data/realtest"
 MODES = ("auto", "none")
 THREAD_VARS = ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS")
+RUN_PEAK_GB = 2.2   # a run's peak RSS (2026-09-26: 003 2.0 GB, 2 1.9 GB)
+RESERVE_GB = 1.0    # memory left free by --jobs auto
 
 
 class Tee:
@@ -73,6 +78,21 @@ def git_stamp():
         return stamp
     except (OSError, subprocess.CalledProcessError):
         return "nogit"
+
+
+def auto_jobs(runs):
+    """(jobs, reason): as many runs at a time as the available memory holds,
+    at most one per CPU and one per run."""
+    cpus = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count() or 1
+    try:
+        with open("/proc/meminfo") as f:
+            avail_gb = next(int(line.split()[1]) for line in f if line.startswith("MemAvailable:")) / 1024 ** 2
+    except (OSError, StopIteration):
+        return 1, "no MemAvailable in /proc/meminfo"
+    by_memory = max(1, int((avail_gb - RESERVE_GB) / RUN_PEAK_GB))
+    return (min(runs, cpus, by_memory),
+            f"{avail_gb:.1f} GB available - {RESERVE_GB:g} GB reserve = {by_memory} runs of "
+            f"{RUN_PEAK_GB:g} GB, {cpus} CPUs, {runs} runs")
 
 
 def sha256(path):
@@ -144,18 +164,25 @@ def main(argv=None):
     p = argparse.ArgumentParser(prog="python -m realtest.run",
                                 description="Render the real designs, convert them and compare.")
     p.add_argument("designs", nargs="*", help=f"design BMP/TIFF files (default {render.DESIGNS_GLOB})")
-    p.add_argument("--jobs", type=int, default=1,
-                   help="runs at the same time, each in its own process (default 1); start with "
-                        + " ".join(f"{v}=1" for v in THREAD_VARS))
+    p.add_argument("--jobs", default="auto",
+                   help="runs at the same time, each in its own process: a number, or auto "
+                        "(default: as many as the available memory holds)")
     a = p.parse_args(argv)
-    if a.jobs < 1:
-        raise SystemExit("ERROR: --jobs must be at least 1")
+    if a.jobs != "auto" and not (a.jobs.isdigit() and int(a.jobs) >= 1):
+        raise SystemExit("ERROR: --jobs must be auto or at least 1")
     paths = render.design_paths(a.designs)
     if not paths:
         raise SystemExit(f"ERROR: no designs ({render.DESIGNS_GLOB})")
-    unset = [v for v in THREAD_VARS if os.environ.get(v) != "1"]
+    if a.jobs == "auto":
+        a.jobs, why = auto_jobs(len(paths) * len(render.VARIANTS) * len(MODES))
+        print(f"--jobs auto: {a.jobs} ({why})", flush=True)
+    else:
+        a.jobs = int(a.jobs)
+    for v in THREAD_VARS:  # read by numpy in the spawned children
+        os.environ.setdefault(v, "1")
+    unset = [v for v in THREAD_VARS if os.environ[v] != "1"]
     if a.jobs > 1 and unset:
-        print(f"warning: {', '.join(unset)} not set to 1: numpy's threads of {a.jobs} parallel "
+        print(f"warning: {', '.join(unset)} not 1: numpy's threads of {a.jobs} parallel "
               f"runs share the cores and slow each other down", flush=True)
     root = os.path.join(OUT_ROOT, f"{time.strftime('%Y%m%d-%H%M')}_{git_stamp()}")
     os.makedirs(root, exist_ok=False)

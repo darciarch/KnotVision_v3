@@ -114,16 +114,29 @@ def auto_palette(rgb, lab, flat, colors, merge, min_share=0.005, seed=0):
     return np.array([np.round(c[2] / c[0]) for c in kept], dtype=np.uint8)
 
 
-def smooth_chroma(lab, radius=2, sigma_s=1.5, sigma_l=6.0):
+def smooth_chroma(lab, radius=2, sigma_s=1.5, sigma_l=6.0, rows=256):
     """Joint bilateral filter on a/b guided by L.
 
     JPEG stores color at half resolution, so single pixels get reddish or
     greenish tints (e.g. brown spots at the tip of a blue line). Lightness is
     reliable, so chroma is averaged only over neighbors of similar lightness:
     tints vanish while thin lines keep their own color.
+
+    Runs on tiles of `rows` rows plus `radius` rows around them (the same
+    values as the whole image at once, faster: the tile stays in the cache).
     """
+    h = lab.shape[0]
+    out = np.empty_like(lab)
+    for y0 in range(0, h, rows):
+        y1 = min(y0 + rows, h)
+        a, b = max(0, y0 - radius), min(h, y1 + radius)
+        out[y0:y1] = _smooth_chroma(lab[a:b], radius, sigma_s, sigma_l)[y0 - a:y1 - a]
+    return out
+
+
+def _smooth_chroma(lab, r, sigma_s, sigma_l):
+    """`smooth_chroma` on one tile, edge-padded at its own borders."""
     h, w, _ = lab.shape
-    r = radius
     light = lab[..., 0]
     lp = np.pad(light, r, mode="edge")
     abp = np.pad(lab[..., 1:], ((r, r), (r, r), (0, 0)), mode="edge")
