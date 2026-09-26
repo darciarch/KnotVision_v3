@@ -1,21 +1,24 @@
-"""vote.resize_alpha: bit-identical to PIL's BOX resize of the whole source,
-and a crop of the source gives the same knots as the whole (PIL's own box
-argument is single precision and flips exact ties)."""
+"""vote.resize_alpha: the exact area average of the source pixels over every
+knot (the real design render's own weights), and a crop of the source gives
+the same knots as the whole."""
 
 import math
 
 import numpy as np
-from PIL import Image
 
 from img2texcelle.vote import resize_alpha
+from realtest.render import draw, overlap, readback
 
 
-def pil_box(a, size):
-    return np.stack([np.asarray(Image.fromarray(np.ascontiguousarray(a[..., c]), "F")
-                                .resize(size, Image.Resampling.BOX)) for c in range(a.shape[-1])], -1)
+def area_mean(a, size):
+    """The reference: every knot the area-weighted mean of the pixels it
+    covers, with `realtest.render`'s overlap matrices."""
+    h, w = a.shape[:2]
+    rx, ry = readback(overlap(size[0], w)), readback(overlap(size[1], h))
+    return np.stack([draw(a[..., c].astype(np.float64), rx, ry) for c in range(a.shape[-1])], -1)
 
 
-def test_resize_alpha_matches_pil_and_is_crop_independent():
+def test_resize_alpha_is_the_area_mean_and_crop_independent():
     rng = np.random.default_rng(1)
     # 5082 rows onto 1500 knots: a knot boundary falls on a half pixel every
     # 250 rows (the real design's render), the exact-tie case
@@ -23,7 +26,7 @@ def test_resize_alpha_matches_pil_and_is_crop_independent():
         a = rng.random((h, w, 2)).astype(np.float32)
         a[..., 1] = a[..., 0] > 0.5  # a binary coverage map ties exactly
         whole = resize_alpha(a, (pw, ph))
-        assert np.array_equal(whole, pil_box(a, (pw, ph)))
+        assert np.allclose(whole, area_mean(a, (pw, ph)), rtol=0, atol=1e-6)
         sx, sy = w / pw, h / ph
         for (kx0, kx1, ky0, ky1) in ((0, pw - pw // 2 + 20, 0, ph - ph // 2 + 20),
                                      (pw // 2 - 20, pw, ph // 2 - 20, ph), (pw // 10, pw // 5, ph // 6, ph // 2)):
@@ -35,12 +38,17 @@ def test_resize_alpha_matches_pil_and_is_crop_independent():
             assert np.array_equal(part, whole[ky0:ky1, kx0:kx1]), (w, h, kx0, kx1, ky0, ky1)
 
 
-def test_pil_box_argument_is_not_exact():
-    """Why resize_alpha exists: the same rows through PIL's fractional box differ."""
-    rng = np.random.default_rng(1)
-    a = rng.random((5082, 40)).astype(np.float32)
-    im = Image.fromarray(a, "F")
-    whole = np.asarray(im.resize((10, 1500), Image.Resampling.BOX))
-    part = np.asarray(im.resize((10, 770), Image.Resampling.BOX, box=(0, 0, 40, 770 * 5082 / 1500)))
-    assert not np.array_equal(part, whole[:770])
-    assert set(np.unique(np.nonzero(part != whole[:770])[0]).tolist()) <= {124, 125}
+def test_boundary_inside_a_pixel_is_weighed_by_its_area():
+    """169 px onto 50 knots: 1 knot = 3.38 px, knot 0 = [0, 3.38) px. Yarn A
+    covers [0, 1.6) px (pixel 1 is 0.6 A), B the rest; constant along y.
+    Knot 0 holds 1.6 / 3.38 = 0.473 A and takes B. A pixel-centre BOX
+    counts pixels 0, 1, 2 (centres inside the knot) equally, (1 + 0.6 + 0)
+    / 3 = 0.533, and would give A; the two differ for a boundary between
+    1.5 and 1.69 px."""
+    a = np.zeros((4, 169, 2), dtype=np.float32)
+    a[:, 0, 0] = 1.0
+    a[:, 1, 0] = 0.6
+    a[..., 1] = 1.0 - a[..., 0]
+    out = resize_alpha(a, (50, 2))
+    assert np.isclose(out[0, 0, 0], 1.6 / 3.38)
+    assert out[0, 0].argmax() == 1

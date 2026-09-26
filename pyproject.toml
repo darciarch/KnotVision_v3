@@ -29,3 +29,4 @@ packages = ["img2texcelle"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["."]  # realtest/ is not part of the package
