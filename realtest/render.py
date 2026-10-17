@@ -2,27 +2,29 @@
 
 python -m realtest.render [DESIGN.bmp ...]   (default: data/real_designs/*/*.bmp)
 
-The design's knot grid, palette and header reed / density give the carpet
-size (W = Nx * 100 / reed cm, H = Ny * 100 / density cm). The image has the
-pixel count of a Gemini 4K output (3392 x 5056) at that ratio with square
-pixels, and every pixel is the area-weighted mean of the knots it overlaps:
-I = Wy C Wx^T per channel, W = overlap of pixel i with knot j. PIL's BOX
-filter is not used: when enlarging it gives every pixel to one knot and
-never mixes a pixel on a knot boundary.
+The design's pixel grid, palette and header reed / density give the carpet
+size (W = Nx * 10 / reed cm, H = Ny * 10 / density cm, reed / density per
+10 cm = the header / 10). The image has the source pixel count of a Gemini
+4K output (3392 x 5056) at that ratio with square source pixels, and every
+source pixel is the area-weighted mean of the design pixels it overlaps:
+I = Wy C Wx^T per channel, W = overlap of source pixel i with pixel j.
+PIL's BOX filter is not used: when enlarging it gives every source pixel to
+one pixel and never mixes a source pixel on a pixel boundary.
 
 Variants:
   aligned  no shift, no blur, PNG: the pipeline's errors on a clean input
-  shifted  the knots shifted back by 0.3 knot in x and 0.2 in y (the part
-           of the image the shifted grid leaves uncovered takes the edge
-           knot's color), a sigma 1 px Gaussian blur, saved as JPEG with the
-           quantization tables and subsampling of a Gemini output
+  shifted  the pixels shifted back by 0.3 pixel in x and 0.2 in y (the
+           part of the image the shifted grid leaves uncovered takes the
+           edge pixel's color), a sigma 1 source px Gaussian blur, saved as
+           JPEG with the quantization tables and subsampling of a Gemini
+           output
 
 The ideal answer: every yarn's 0/1 mask is drawn the same way (shift, blur;
-no JPEG), read back onto the pipeline's (unshifted) knot grid with the
-transposed overlap matrices (each knot = the area-weighted mean of the
-pixels it covers) and every knot takes the yarn with the largest share. A
-shift alone never changes it (a knot keeps 0.7 x 0.8 = 0.56 of its own
-yarn), a blur can: a lone 003 knot keeps about 0.68 x 0.71 = 0.48.
+no JPEG), read back onto the pipeline's (unshifted) pixel grid with the
+transposed overlap matrices (each pixel = the area-weighted mean of the
+source pixels it covers) and every pixel takes the yarn with the largest
+share. A shift alone never changes it (a pixel keeps 0.7 x 0.8 = 0.56 of
+its own yarn), a blur can: a lone 003 pixel keeps about 0.68 x 0.71 = 0.48.
 
 Writes data/realtest/renders/<name>_aligned.png, <name>_shifted.jpg and
 <name>_<variant>_ideal.png (indexed, the design's indices and palette).
@@ -40,10 +42,10 @@ from scipy import ndimage, sparse
 
 DESIGNS_GLOB = "data/real_designs/*/*.bmp"
 RENDER_DIR = "data/realtest/renders"
-GEMINI_AREA = 3392 * 5056            # px of a Gemini Pro 4K output at 2:3
+GEMINI_AREA = 3392 * 5056            # source px of a Gemini Pro 4K output at 2:3
 JPEG_LIKE = "data/carpet_1_2/carpet_1_2.jpg"
 VARIANTS = {
-    # name: (shift in knots (x, y), blur sigma in px, file extension)
+    # name: (shift in pixels (x, y), blur sigma in source px, file extension)
     "aligned": ((0.0, 0.0), 0.0, ".png"),
     "shifted": ((0.3, 0.2), 1.0, ".jpg"),
 }
@@ -55,8 +57,8 @@ class Design:
     labels: np.ndarray    # (Ny, Nx) uint8, the file's palette indices
     palette: np.ndarray   # (256, 3) uint8, the file's palette
     used: np.ndarray      # the indices used by the design, ascending, 0 excluded
-    reed: int
-    density: int
+    reed: float     # per 10 cm
+    density: float
 
     @property
     def grid(self):
@@ -74,8 +76,9 @@ class Design:
 
 
 def read_design(path):
-    """A Texcelle 8-bit BMP/TIFF: grid, palette, reed / density rounded from
-    the resolution fields (Texcelle writes them as dpi)."""
+    """A Texcelle 8-bit BMP/TIFF: grid, palette, reed / density per 10 cm
+    from the resolution fields (Texcelle writes ten times them as dpi:
+    396.98 -> 39.7, 319.99 / 375.01 -> 32 / 37.5)."""
     im = Image.open(path)
     if im.mode != "P":
         raise SystemExit(f"ERROR: {path} is not an indexed image (mode {im.mode})")
@@ -89,32 +92,34 @@ def read_design(path):
     if not dpi:
         raise SystemExit(f"ERROR: {path} has no resolution fields (reed / density)")
     name = os.path.splitext(os.path.basename(path))[0]
-    return Design(name, labels, palette, used, round(float(dpi[0])), round(float(dpi[1])))
+    return Design(name, labels, palette, used, round(float(dpi[0]) / 10, 1),
+                  round(float(dpi[1]) / 10, 1))
 
 
 def carpet_cm(nx, ny, reed, density):
-    """The carpet size the knot grid comes from: (width_cm, height_cm)."""
-    return nx * 100.0 / reed, ny * 100.0 / density
+    """The carpet size the pixel grid comes from: (width_cm, height_cm)."""
+    return nx * 10.0 / reed, ny * 10.0 / density
 
 
 def image_size(width_cm, height_cm, area=GEMINI_AREA):
-    """(W_px, H_px): `area` square pixels at the carpet's ratio."""
+    """(W_px, H_px): `area` square source pixels at the carpet's ratio."""
     w = round(math.sqrt(area * width_cm / height_cm))
     return w, round(w * height_cm / width_cm)
 
 
-def overlap(n_knots, n_px, shift=0.0):
-    """Sparse (n_px, n_knots): the length of pixel i ([i, i+1)) inside knot j.
+def overlap(n_grid, n_px, shift=0.0):
+    """Sparse (n_px, n_grid): the length of source pixel i ([i, i+1)) inside
+    pixel j of the grid.
 
-    Knot j spans [(j - shift) s, (j + 1 - shift) s) with s = n_px / n_knots,
-    clipped to the image; the first knot starts at 0 and the last ends at
-    n_px, so a part of the image the shifted grid leaves uncovered takes the
-    edge knot's color. Every row sums to 1."""
-    s = n_px / n_knots
-    edges = np.clip((np.arange(n_knots + 1) - shift) * s, 0.0, n_px)
+    Pixel j spans [(j - shift) s, (j + 1 - shift) s) source px with s = n_px
+    / n_grid, clipped to the image; the first pixel starts at 0 and the last
+    ends at n_px, so a part of the image the shifted grid leaves uncovered
+    takes the edge pixel's color. Every row sums to 1."""
+    s = n_px / n_grid
+    edges = np.clip((np.arange(n_grid + 1) - shift) * s, 0.0, n_px)
     edges[0], edges[-1] = 0.0, float(n_px)
     rows, cols, vals = [], [], []
-    for j in range(n_knots):
+    for j in range(n_grid):
         a, b = edges[j], edges[j + 1]
         if b <= a:
             continue
@@ -125,18 +130,18 @@ def overlap(n_knots, n_px, shift=0.0):
         cols.append(np.full(int(keep.sum()), j))
         vals.append(v[keep])
     return sparse.csr_matrix((np.concatenate(vals), (np.concatenate(rows), np.concatenate(cols))),
-                             shape=(n_px, n_knots))
+                             shape=(n_px, n_grid))
 
 
 def readback(w):
-    """Sparse (n_knots, n_px) from an overlap matrix: every knot is the
-    area-weighted mean of the pixels it covers."""
+    """Sparse (n_grid, n_px) from an overlap matrix: every pixel is the
+    area-weighted mean of the source pixels it covers."""
     area = np.asarray(w.sum(axis=0)).ravel()
     return sparse.csr_matrix(sparse.diags(1.0 / area) @ w.T)
 
 
 def draw(values, wx, wy):
-    """Knot values (Ny, Nx) -> image (H, W): I = Wy C Wx^T."""
+    """Pixel values (Ny, Nx) -> image (H, W) in source px: I = Wy C Wx^T."""
     return np.asarray(wx @ np.asarray(wy @ values).T).T
 
 
@@ -146,7 +151,7 @@ def blur(img, sigma):
 
 
 def render(labels, palette, size, shift=(0.0, 0.0), sigma=0.0):
-    """The design (indices into `palette`) drawn at `size` = (W, H) px, as
+    """The design (indices into `palette`) drawn at `size` = (W, H) source px, as
     float64 (H, W, 3) (not rounded)."""
     ny, nx = labels.shape
     wx, wy = overlap(nx, size[0], shift[0]), overlap(ny, size[1], shift[1])
@@ -157,9 +162,9 @@ def render(labels, palette, size, shift=(0.0, 0.0), sigma=0.0):
 
 
 def ideal_answer(labels, used, size, shift=(0.0, 0.0), sigma=0.0):
-    """The yarn every knot of the pipeline's grid should get from this
+    """The yarn every pixel of the pipeline's grid should get from this
     image: each yarn's mask drawn like the image (no JPEG), read back onto
-    the unshifted knot grid, largest share wins. Returns the design's
+    the unshifted pixel grid, largest share wins. Returns the design's
     indices (Ny, Nx)."""
     ny, nx = labels.shape
     wx, wy = overlap(nx, size[0], shift[0]), overlap(ny, size[1], shift[1])
@@ -193,9 +198,11 @@ def write_renders(design, out_dir=RENDER_DIR):
     os.makedirs(out_dir, exist_ok=True)
     size = image_size(*design.carpet_cm)
     nx, ny = design.grid
-    print(f"{design.name}: {nx} x {ny} knots, reed {design.reed} / density {design.density}, "
+    print(f"{design.name}: {nx} x {ny} px, reed {design.reed:g} / density {design.density:g} "
+          f"per 10 cm, "
           f"{design.carpet_cm[0]:.2f} x {design.carpet_cm[1]:.2f} cm, {len(design.used)} yarns "
-          f"-> {size[0]} x {size[1]} px ({size[0] / nx:.2f} x {size[1] / ny:.2f} px per knot)",
+          f"-> {size[0]} x {size[1]} source px ({size[0] / nx:.2f} x {size[1] / ny:.2f} source px "
+          f"per pixel)",
           flush=True)
     paths = {}
     for variant, (shift, sigma, ext) in VARIANTS.items():
@@ -210,7 +217,7 @@ def write_renders(design, out_dir=RENDER_DIR):
         ideal_path = os.path.join(out_dir, f"{design.name}_{variant}_ideal.png")
         save_indexed_png(ideal, design.palette, ideal_path)
         differ = int((ideal != design.labels).sum())
-        print(f"  {variant}: {img_path}; ideal answer differs from the design on {differ} knots "
+        print(f"  {variant}: {img_path}; ideal answer differs from the design on {differ} px "
               f"({100 * differ / ideal.size:.3f}%)", flush=True)
         paths[variant] = (img_path, ideal_path)
     return paths

@@ -1,17 +1,16 @@
 """Time one conversion step by step, with the peak RSS after every step.
 
-python -m realtest.profile IMAGE --width 200 --height 300 --reed 397 --density 500 [flags]
+python -m realtest.profile IMAGE --width 200 --height 300 --reed 40 --density 50 [flags]
     [--depth N] [--cprofile N]
 
-Takes the converter's flags (`img2texcelle.cli`); --palette may also name a
-<name>_palette.txt. The source is not moved and nothing is kept: the output
-goes to a temporary folder. Every function of the img2texcelle modules is
-wrapped with a timer wherever it is looked up, so the table is a call tree:
-seconds (all calls together), share of the conversion, calls, and the
-process's peak RSS when that step last returned (the peak is reached in the
-first step whose value is the final one). `(self)` is a step's time outside
-the timed functions it calls; steps under MIN_SECONDS are left out.
---depth limits the tree (default 3), and
+Takes the converter's flags (`img2texcelle.cli`). The source is not moved
+and nothing is kept: the output goes to a temporary folder. Every function
+of the img2texcelle modules is wrapped with a timer wherever it is looked
+up, so the table is a call tree: seconds (all calls together), share of the
+conversion, calls, and the process's peak RSS when that step last returned
+(the peak is reached in the first step whose value is the final one).
+`(self)` is a step's time outside the timed functions it calls; steps under
+MIN_SECONDS are left out. --depth limits the tree (default 3), and
 --cprofile N also prints the N functions with the most own time from
 cProfile (its overhead slows the run down).
 
@@ -33,8 +32,6 @@ from pathlib import Path
 
 from img2texcelle import cleanup, color, grid, output, pipeline, symmetry, unmix, vote
 from img2texcelle.cli import build_parser, make_options
-
-from .golden import read_palette_txt
 
 MODULES = (pipeline, vote, unmix, color, symmetry, cleanup, grid, output)
 MIN_SECONDS = 0.01  # shorter steps are left out of the table (their time is in "(self)")
@@ -111,9 +108,6 @@ def main(argv=None):
     p.add_argument("--cprofile", type=int, default=0, metavar="N",
                    help="also print the N functions with the most own time (cProfile)")
     a = p.parse_args(argv)
-    if a.palette and os.path.isfile(a.palette):
-        a.palette = ",".join(f"#{r:02X}{g:02X}{b:02X}" for r, g, b in
-                             read_palette_txt(a.palette).tolist())
     a.debug_dir = None
     opts = make_options(p, a)
     tree = Tree()

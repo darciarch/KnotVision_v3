@@ -1,92 +1,85 @@
-"""The fast versions of unmix, unmix_thin_blends, smooth_chroma, the hard
-coverage and directional_mean give bit for bit what the plain versions gave
-(2026-09-26; the plain versions are kept here as the reference) on a blurred
-JPEG render of 1-knot pixel art with 8 yarns, one of them a blend of two."""
+"""The tiled and fast versions of unmix (the ramp-gated unmix), edge_blends,
+smooth_chroma, the hard coverage and directional_mean give bit for bit what
+the plain versions give (kept here as the reference: unmix and edge_blends
+as of 2026-10-17, the others as of 2026-09-26) on a blurred JPEG render of
+1 px pixel art with 8 yarns, one of them between two others."""
 
 import io
 
 import numpy as np
 from PIL import Image
-from scipy import ndimage
 
-from img2texcelle.cleanup import EIGHT
-from img2texcelle.color import rgb_to_lab, smooth_chroma, sq_dist
-from img2texcelle.unmix import blend_pairs, unmix, unmix_thin_blends
+from img2texcelle.color import rgb_to_lab, smooth_chroma
+from img2texcelle.unmix import edge_blends, unmix
 from img2texcelle.vote import DIRECTIONS, directional_mean, resize_alpha, resize_channels
 from realtest.render import render, to_uint8
 
-# grey is the midpoint of blue and cream, so blend_pairs finds it
+# grey lies between blue and cream: a blurred blue/cream edge passes through it
 PALETTE = np.array([(240, 230, 200), (40, 60, 160), (140, 145, 180), (200, 30, 40),
                     (30, 150, 60), (10, 10, 15), (230, 210, 30), (120, 50, 160)], dtype=np.uint8)
 
 
-def ref_unmix(lab, pal_lab, margin=3.0, reach=0):
+def at(a, dy, dx):
+    """a[y + dy, x + dx] for every pixel, edges repeated."""
+    h, w = a.shape[:2]
+    return a[np.clip(np.arange(h) + dy, 0, h - 1)][:, np.clip(np.arange(w) + dx, 0, w - 1)]
+
+
+def ref_geometry(q, e1, e2):
+    v = [e2[..., c] - e1[..., c] for c in range(3)]
+    p = [q[..., c] - e1[..., c] for c in range(3)]
+    vv = v[0] * v[0] + v[1] * v[1] + v[2] * v[2]
+    s = (p[0] * v[0] + p[1] * v[1] + p[2] * v[2]) / np.maximum(vv, np.float32(1e-6))
+    o = [p[c] - s * v[c] for c in range(3)]
+    return np.sqrt(vv), s, np.sqrt(o[0] * o[0] + o[1] * o[1] + o[2] * o[2])
+
+
+def ref_gated_unmix(lab, pal_lab, margin=3.0, steps=(1, 2), min_jump=15.0, max_off=0.15):
+    """The nearest yarn, except on a ramp between two different yarns
+    (opposite neighbours at 1 or 2 px with different nearest yarns, the
+    pixel between them): there the two-yarn mix of those yarns wins when it
+    is closer than the nearest yarn by `margin`. The whole image at once."""
     h, w, _ = lab.shape
     k = len(pal_lab)
-    px = lab.reshape(-1, 3)
-    pairs = [(a, b) for a in range(k) for b in range(a + 1, k)]
-    alpha = np.zeros((len(px), k), dtype=np.float32)
-    near = None
-    if reach > 0:
-        nearest = sq_dist(px, pal_lab).argmin(1).reshape(h, w)
-        near = [ndimage.maximum_filter(nearest == c, size=2 * reach + 1).ravel()
-                for c in range(k)]
-    step = 1_000_000
-    for s0 in range(0, len(px), step):
-        p = px[s0:s0 + step]
-        d = np.sqrt(np.maximum(sq_dist(p, pal_lab), 0))
-        best_off = d.min(1) - margin
-        best_pair = np.full(len(p), -1, dtype=np.int16)
-        best_s = np.zeros(len(p), dtype=np.float32)
-        for i, (a, b) in enumerate(pairs):
-            dv = pal_lab[b] - pal_lab[a]
-            s = np.clip((p - pal_lab[a]) @ dv / (dv @ dv), 0, 1)
-            off = np.linalg.norm(p - (pal_lab[a] + s[:, None] * dv), axis=1)
-            hit = off < best_off
-            if near is not None:
-                hit &= near[a][s0:s0 + step] & near[b][s0:s0 + step]
-            best_off[hit], best_pair[hit], best_s[hit] = off[hit], i, s[hit]
-        out = alpha[s0:s0 + step]
-        pure = best_pair < 0
-        out[np.nonzero(pure)[0], d.argmin(1)[pure]] = 1.0
-        for i, (a, b) in enumerate(pairs):
-            sel = best_pair == i
-            out[sel, a] = 1.0 - best_s[sel]
-            out[sel, b] = best_s[sel]
-    return alpha.reshape(h, w, k)
+    d = np.stack([np.sqrt((lab[..., 0] - p[0]) ** 2 + (lab[..., 1] - p[1]) ** 2
+                          + (lab[..., 2] - p[2]) ** 2) for p in pal_lab], -1)
+    nearest, dmin = d.argmin(-1), d.min(-1)
+    best_jump = np.zeros((h, w), dtype=np.float32)
+    best_a = np.zeros((h, w), dtype=np.intp)
+    best_b = np.zeros((h, w), dtype=np.intp)
+    for dy, dx in DIRECTIONS:
+        for st in steps:
+            jump, s, off = ref_geometry(lab, at(lab, -dy * st, -dx * st), at(lab, dy * st, dx * st))
+            a, b = at(nearest, -dy * st, -dx * st), at(nearest, dy * st, dx * st)
+            ok = ((jump > min_jump) & (s > 0) & (s < 1) & (off < max_off * jump) & (a != b)
+                  & (jump > best_jump))
+            best_jump[ok], best_a[ok], best_b[ok] = jump[ok], a[ok], b[ok]
+    ys, xs = np.nonzero(best_jump > 0)
+    a, b = best_a[ys, xs], best_b[ys, xs]
+    q, pa, pb = lab[ys, xs], pal_lab[a], pal_lab[b]
+    v = [pb[:, c] - pa[:, c] for c in range(3)]
+    p = [q[:, c] - pa[:, c] for c in range(3)]
+    vv = v[0] * v[0] + v[1] * v[1] + v[2] * v[2]
+    s = np.clip((p[0] * v[0] + p[1] * v[1] + p[2] * v[2]) / np.maximum(vv, np.float32(1e-6)), 0, 1)
+    o = [q[:, c] - (pa[:, c] + s * v[c]) for c in range(3)]
+    mix = np.sqrt(o[0] * o[0] + o[1] * o[1] + o[2] * o[2]) < dmin[ys, xs] - margin
+    alpha = np.zeros((h, w, k), dtype=np.float32)
+    pure = np.ones((h, w), dtype=bool)
+    pure[ys[mix], xs[mix]] = False
+    py, px = np.nonzero(pure)
+    alpha[py, px, nearest[pure]] = 1.0
+    alpha[ys[mix], xs[mix], a[mix]] = 1.0 - s[mix]
+    alpha[ys[mix], xs[mix], b[mix]] = s[mix]
+    return alpha
 
 
-def ref_unmix_thin_blends(alpha, lab, palette, pal_lab, reach=7):
-    labels = alpha.argmax(-1)
-    changed = 0
-    for k, pairs in blend_pairs(palette).items():
-        mask = labels == k
-        wide = ndimage.binary_opening(mask, structure=EIGHT)
-        thin = mask & ~wide
-        if not thin.any():
-            continue
-        comp, n = ndimage.label(mask, structure=EIGHT)
-        attached = np.zeros(n + 1, dtype=bool)
-        attached[np.unique(comp[wide])] = True
-        dense = ndimage.uniform_filter(thin.astype(np.float32), size=15) > 0.25
-        isolated = thin & ~attached[comp] & ~dense
-        best = np.full(labels.shape, np.inf, dtype=np.float32)
-        for a, b in pairs:
-            near_a = ndimage.maximum_filter(labels == a, size=reach)
-            near_b = ndimage.maximum_filter(labels == b, size=reach)
-            ok = thin & ((near_a & near_b) | (isolated & (near_a | near_b)))
-            if not ok.any():
-                continue
-            dv = pal_lab[b] - pal_lab[a]
-            s = np.clip((lab - pal_lab[a]) @ dv / (dv @ dv), 0, 1)
-            off = np.linalg.norm(lab - (pal_lab[a] + s[..., None] * dv), axis=-1)
-            hit = ok & (off < best)
-            best[hit] = off[hit]
-            alpha[hit] = 0.0
-            alpha[hit, a] = 1.0 - s[hit]
-            alpha[hit, b] = s[hit]
-            changed += int(hit.sum())
-    return changed
+def ref_edge_blends(lab, steps=(1, 2), min_jump=15.0, max_off=0.15):
+    out = np.zeros(lab.shape[:2], dtype=bool)
+    for dy, dx in DIRECTIONS:
+        for st in steps:
+            jump, s, off = ref_geometry(lab, at(lab, -dy * st, -dx * st), at(lab, dy * st, dx * st))
+            out |= (jump > min_jump) & (s > 0.15) & (s < 0.85) & (off < max_off * jump)
+    return out
 
 
 def ref_smooth_chroma(lab, radius=2, sigma_s=1.5, sigma_l=6.0):
@@ -139,8 +132,8 @@ def ref_directional_mean(cov, length=9):
 
 
 def jpeg_render(nx=80, ny=100, size=(341, 338), seed=0):
-    """1-knot dots and lines, short strokes and blocks on a cream field,
-    drawn off the knot grid, blurred and saved as a JPEG with 4:2:0 chroma."""
+    """1 px dots and lines, short strokes and blocks on a cream field,
+    drawn off the pixel grid, blurred and saved as a JPEG with 4:2:0 chroma."""
     rng = np.random.default_rng(seed)
     labels = np.zeros((ny, nx), dtype=np.uint8)
     for _ in range(nx * ny // 12):
@@ -168,25 +161,25 @@ def test_fast_versions_are_bit_identical():
     for rows in (7, 64, 10_000):  # tile borders everywhere, some, none
         assert np.array_equal(smooth_chroma(lab, rows=rows), lab_s), rows
 
-    for reach in (0, 4):
-        alpha = ref_unmix(lab_s, pal_lab, reach=reach)
-        assert ((alpha > 0) & (alpha < 1)).any()  # the mixes are exercised
-        assert np.array_equal(unmix(lab_s, pal_lab, reach=reach), alpha), reach
-
-    a_ref, a_new = alpha.copy(), alpha.copy()
-    n_ref = ref_unmix_thin_blends(a_ref, lab_s, PALETTE, pal_lab)
-    assert n_ref > 0
-    assert unmix_thin_blends(a_new, lab_s, PALETTE, pal_lab) == n_ref
-    assert np.array_equal(a_new, a_ref)
+    alpha = ref_gated_unmix(lab_s, pal_lab)
+    mixed = ((alpha > 0) & (alpha < 1)).any(-1)
+    assert mixed.any() and (alpha == 1).any(-1).any()  # mixes and pure pixels
+    # rows 0 and 6 of the 7-row tiles: their ramps reach across a tile border
+    assert mixed[np.isin(np.arange(len(mixed)) % 7, (0, 6))].any()
+    blends = ref_edge_blends(lab_s)
+    assert blends.any() and not blends.all()
+    for rows in (7, 64, 10_000):
+        assert np.array_equal(unmix(lab_s, pal_lab, rows=rows), alpha), rows
+        assert np.array_equal(edge_blends(lab_s, rows=rows), blends), rows
 
     size = (80, 100)
-    top = a_ref.argmax(-1)
+    top = alpha.argmax(-1)
     onehot = np.stack([(top == c).astype(np.float32) for c in range(len(PALETTE))], -1)
     hard = resize_channels(lambda c: (top == c).astype(np.float32), len(PALETTE),
                            top.shape, size)
     assert np.array_equal(hard, resize_alpha(onehot, size))
 
-    soft = resize_alpha(a_ref, size)
+    soft = resize_alpha(alpha, size)
     best, ori = directional_mean(soft)
     ref_best, ref_ori = ref_directional_mean(soft)
     assert np.array_equal(best, ref_best) and np.array_equal(ori, ref_ori)

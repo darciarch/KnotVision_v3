@@ -1,7 +1,7 @@
-"""img2texcelle: convert a flat carpet design image into a Texcelle indexed TIFF/BMP.
+"""img2texcelle: convert a flat carpet design image into a Texcelle indexed BMP/TIFF.
 
-One palette entry per yarn, one pixel per knot. See `pipeline.convert` for
-the processing steps and `cli.main` for the command line.
+One palette entry per yarn, one pixel per loom point. See `pipeline.convert`
+for the processing steps and `cli.main` for the command line.
 """
 
 from .options import Options

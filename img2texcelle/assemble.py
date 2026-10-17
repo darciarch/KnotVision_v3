@@ -1,14 +1,17 @@
 """Finish a --part run: mirror the (edited) part into the Texcelle file.
 
-    python -m img2texcelle.assemble data/<name>/<name>_part.png [--format bmp]
+    python -m img2texcelle.assemble data/<name>/<name>_part.png [--format tiff]
 
 Reads <name>_part.png and <name>_part.json (written by `python -m
-img2texcelle ... --part`), places the part on the full knot grid, mirrors it
-across the axes recorded in the JSON and writes <name>[_N].tiff / .bmp plus
+img2texcelle ... --part`), places the part on the full pixel grid, mirrors it
+across the axes recorded in the JSON and writes <name>[_N].bmp / .tiff plus
 <name>[_N]_palette.txt into the same folder, never overwriting. The source
 image is not needed. Pixels are matched to the palette by RGB (an editor
 may save RGB or reorder the palette); a color that is not a yarn is an error
 that lists where it occurs, and so is a PNG whose size differs from the JSON.
+Part JSON versions 1 and 2 both work: they differ only in the unit of reed /
+density (v1 per meter, v2 per 10 cm), which is not used here (the header
+takes `ppm`).
 """
 
 import argparse
@@ -45,8 +48,8 @@ def main(argv=None):
         description="Mirror a --part output (<name>_part.png + .json) into the Texcelle file.")
     ap.add_argument("part", help="<name>_part.png written by python -m img2texcelle --part "
                                  "(its _part.json must be next to it)")
-    ap.add_argument("--format", choices=sorted(FORMATS), default="tiff",
-                    help="output format: tiff or bmp (default tiff)")
+    ap.add_argument("--format", choices=sorted(FORMATS), default="bmp",
+                    help="output format: bmp or tiff (default bmp)")
     a = ap.parse_args(argv)
     full, image = assemble(a.part, a.format)
     h, w = full.shape

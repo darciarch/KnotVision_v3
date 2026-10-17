@@ -1,31 +1,31 @@
-"""Pipeline output <-> the real design it was rendered from, knot by knot.
+"""Pipeline output <-> the real design it was rendered from, pixel by pixel.
 
 python -m realtest.compare DESIGN.bmp OUTPUT.bmp --min-area N --mode auto|none
     --variant aligned|shifted [--ideal IDEAL.png] [--regions regions.png] --out DIR
 
 The output's colors are matched to the design's palette by RGB. A component
-is a group of same-colored knots touching in 8-connectivity. Every wrong
-knot gets exactly one type, tried in this order:
+is a group of same-colored pixels touching in 8-connectivity. Every wrong
+pixel gets exactly one type, tried in this order:
   input    the ideal answer differs from the design (none only: auto rebuilds
            the image around its axes, so the ideal answer does not hold there)
-  thin     the knot is in no 3 x 3 square of its own color in the design
+  thin     the pixel is in no 3 x 3 square of its own color in the design
   foreign  the output's color does not occur in the design's 3 x 3 around it
   edge     the rest
-E = wrong / all knots; E_p = (wrong - input) / all knots (none only).
+E = wrong / all pixels; E_p = (wrong - input) / all pixels (none only).
 
-Unexpected errors (aligned only): wrong knots that are neither in a design
+Unexpected errors (aligned only): wrong pixels that are neither in a design
 component smaller than min_area nor (auto) asymmetric: for every axis the
-output is exactly mirrored on, the design knots that differ from their
+output is exactly mirrored on, the design pixels that differ from their
 mirror (i <-> N-1-i). A list to look at, not a pass condition.
 
-A design component is lost when fewer than half of its knots are right in
-the output (counted by size: 1, 2-4, 5-19, 20+ knots). Cleanup's share
-(none only): knots right in regions.png (before cleanup) and wrong in the
+A design component is lost when fewer than half of its pixels are right in
+the output (counted by size: 1, 2-4, 5-19, 20+ pixels). Cleanup's share
+(none only): pixels right in regions.png (before cleanup) and wrong in the
 output, and the other way round. The 10 most frequent (right -> output)
-color pairs among the wrong knots, with their delta E.
+color pairs among the wrong pixels, with their delta E.
 
 Writes report.json, report.txt, unexpected.txt, errors.png (the error map:
-right knots in grey, every type in its own color) and crops.png (centre,
+right pixels in grey, every type in its own color) and crops.png (centre,
 top-left corner, middle of the top edge: design | output | errors,
 enlarged).
 """
@@ -48,8 +48,8 @@ TYPES = ("input", "thin", "foreign", "edge")
 TYPE_COLORS = {"input": (0, 90, 255), "thin": (255, 140, 0), "foreign": (220, 0, 0),
                "edge": (0, 170, 0)}
 SIZE_BINS = ((1, 1), (2, 4), (5, 19), (20, None))
-CROP = 64      # knots per crop side
-ZOOM = 6       # screen px per knot in crops.png
+CROP = 64      # pixels per crop side
+ZOOM = 6       # screen px per pixel in crops.png
 
 
 def bin_name(lo, hi):
@@ -76,7 +76,7 @@ def to_design_indices(path, palette, used):
     if not found.all():
         ys, xs = np.nonzero(~found)
         bad = sorted({f"#{int(key[y, x]):06X}" for y, x in zip(ys[:1000], xs[:1000])})
-        raise SystemExit(f"ERROR: {path}: {int((~found).sum())} knots in colors that are not "
+        raise SystemExit(f"ERROR: {path}: {int((~found).sum())} pixels in colors that are not "
                          f"yarns of the design: {', '.join(bad[:10])}")
     return labels
 
@@ -91,7 +91,7 @@ def components(design, used):
 
 
 def mirrored_axes(labels):
-    """The axes the knot map is exactly mirrored on: 'lr' and/or 'tb'."""
+    """The axes the pixel map is exactly mirrored on: 'lr' and/or 'tb'."""
     axes = []
     if np.array_equal(labels, labels[:, ::-1]):
         axes.append("lr")
@@ -101,7 +101,7 @@ def mirrored_axes(labels):
 
 
 def classify(design, out, used, ideal=None):
-    """The type of every wrong knot: uint8 map, 0 = right, 1 + TYPES index."""
+    """The type of every wrong pixel: uint8 map, 0 = right, 1 + TYPES index."""
     wrong = design != out
     kind = np.zeros(design.shape, dtype=np.uint8)
     left = wrong.copy()
@@ -124,7 +124,7 @@ def classify(design, out, used, ideal=None):
 
 
 def lost_components(comps, right):
-    """{bin: [lost, total]}: components with fewer than half their knots right."""
+    """{bin: [lost, total]}: components with fewer than half their pixels right."""
     stats = {bin_name(lo, hi): [0, 0] for lo, hi in SIZE_BINS}
     for _, comp, sizes in comps:
         ok = np.bincount(comp.ravel(), weights=right.ravel(), minlength=len(sizes))
@@ -139,12 +139,12 @@ def lost_components(comps, right):
 
 
 def confused_pairs(design, out, palette, n=10):
-    """The n most frequent (right, output) index pairs among the wrong knots,
+    """The n most frequent (right, output) index pairs among the wrong pixels,
     with the delta E (CIE76) between the two colors."""
     wrong = design != out
     pairs = Counter(zip(design[wrong].tolist(), out[wrong].tolist())).most_common(n)
     lab = rgb_to_lab(palette).astype(np.float64)
-    return [{"right": a, "output": b, "knots": c,
+    return [{"right": a, "output": b, "pixels": c,
              "right_hex": hex_of(palette[a]), "output_hex": hex_of(palette[b]),
              "delta_e": round(float(np.linalg.norm(lab[a] - lab[b])), 1)}
             for (a, b), c in pairs]
@@ -155,18 +155,18 @@ def hex_of(rgb):
 
 
 def compare(design, out, palette, used, min_area, mode, variant, ideal=None, regions=None):
-    """The numbers of one run. `design`, `out`, `ideal`, `regions` are knot
+    """The numbers of one run. `design`, `out`, `ideal`, `regions` are pixel
     maps in the design's indices; `ideal` and `regions` count only in mode
     none. Returns (numbers dict, type map)."""
     if out.shape != design.shape:
-        raise SystemExit(f"ERROR: output {out.shape[1]} x {out.shape[0]} knots, design "
+        raise SystemExit(f"ERROR: output {out.shape[1]} x {out.shape[0]} pixels, design "
                          f"{design.shape[1]} x {design.shape[0]}")
     total = design.size
     none = mode == "none"
     kind = classify(design, out, used, ideal if none else None)
     wrong = kind > 0
     counts = {t: int((kind == 1 + i).sum()) for i, t in enumerate(TYPES) if none or t != "input"}
-    res = {"mode": mode, "variant": variant, "knots": total, "grid": [design.shape[1], design.shape[0]],
+    res = {"mode": mode, "variant": variant, "pixels": total, "grid": [design.shape[1], design.shape[0]],
            "min_area": min_area, "wrong": int(wrong.sum()), "E": float(wrong.sum()) / total,
            "types": counts}
     if none:
@@ -194,9 +194,9 @@ def compare(design, out, palette, used, min_area, mode, variant, ideal=None, reg
                 asym |= design != design[:, ::-1]
             if "tb" in axes:
                 asym |= design != design[::-1]
-            res["asymmetric_design_knots"] = int(asym.sum())
+            res["asymmetric_design_pixels"] = int(asym.sum())
             expected |= asym
-        res["small_component_knots"] = int(small.sum())
+        res["small_component_pixels"] = int(small.sum())
         unexpected = wrong & ~expected
         res["unexpected"] = int(unexpected.sum())
 
@@ -239,7 +239,7 @@ def crops_image(design, out, errors, palette, zoom=ZOOM):
     draw = ImageDraw.Draw(im)
     for r, (name, x0, y0) in enumerate(boxes):
         top = gap + r * (tile + head + gap)
-        draw.text((gap, top), f"{name}: knots x {x0}-{x0 + s - 1}, y {y0}-{y0 + s - 1}   "
+        draw.text((gap, top), f"{name}: pixels x {x0}-{x0 + s - 1}, y {y0}-{y0 + s - 1}   "
                               f"(design | output | errors)", fill="black")
         panels = (palette[design[y0:y0 + s, x0:x0 + s]], palette[out[y0:y0 + s, x0:x0 + s]],
                   errors[y0:y0 + s, x0:x0 + s])
@@ -254,28 +254,28 @@ def summary_text(res):
     """The report as text (report.txt)."""
     pct = lambda v: f"{100 * v:.3f}%"
     lines = [f"mode {res['mode']}, variant {res['variant']}, grid {res['grid'][0]} x {res['grid'][1]} "
-             f"= {res['knots']} knots, min area {res['min_area']}",
-             f"E = {pct(res['E'])} ({res['wrong']} wrong knots)"]
+             f"= {res['pixels']} pixels, min area {res['min_area']}",
+             f"E = {pct(res['E'])} ({res['wrong']} wrong pixels)"]
     if "E_p" in res:
         lines.append(f"E_p = {pct(res['E_p'])} (ideal answer differs from the design on "
-                     f"{res.get('ideal_differs', 0)} knots)")
+                     f"{res.get('ideal_differs', 0)} pixels)")
     lines.append("types: " + ", ".join(f"{t} {n}" for t, n in res["types"].items()))
     lines.append("lost components: " + ", ".join(f"{b}: {lost}/{n}"
                                                  for b, (lost, n) in res["lost_components"].items()))
     lines.append(f"output mirrored on: {', '.join(res['output_mirrored']) or 'none'}")
     if "unexpected" in res:
-        extra = (f", asymmetric design knots {res['asymmetric_design_knots']}"
-                 if "asymmetric_design_knots" in res else "")
-        lines.append(f"unexpected: {res['unexpected']} (small-component knots "
-                     f"{res['small_component_knots']}{extra})")
+        extra = (f", asymmetric design pixels {res['asymmetric_design_pixels']}"
+                 if "asymmetric_design_pixels" in res else "")
+        lines.append(f"unexpected: {res['unexpected']} (small-component pixels "
+                     f"{res['small_component_pixels']}{extra})")
     if "cleanup" in res:
         c = res["cleanup"]
         lines.append(f"cleanup: broke {c['broke']}, fixed {c['fixed']} "
                      f"(regions.png wrong on {c['regions_wrong']})")
-    lines.append("confused colors (right -> output, knots, delta E):")
+    lines.append("confused colors (right -> output, pixels, delta E):")
     for p in res["confused"]:
         lines.append(f"  {p['right']:3d} {p['right_hex']} -> {p['output']:3d} {p['output_hex']}  "
-                     f"{p['knots']:7d}  dE {p['delta_e']}")
+                     f"{p['pixels']:7d}  dE {p['delta_e']}")
     lines.append("errors.png: grey = right, " + ", ".join(
         f"{t} = #{''.join(f'{v:02X}' for v in c)}" for t, c in TYPE_COLORS.items()))
     return "\n".join(lines) + "\n"

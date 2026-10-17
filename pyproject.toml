@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "img2texcelle"
 version = "2.0.0"
-description = "Convert a flat carpet design image into a Texcelle indexed TIFF/BMP (one yarn per palette entry, one knot per pixel)"
+description = "Convert a flat carpet design image into a Texcelle indexed BMP/TIFF (one yarn per palette entry)"
 requires-python = ">=3.10"
 dependencies = [
     "pillow",

@@ -5,24 +5,29 @@ python -m realtest.golden [--jobs N|auto] [--make] [--list] [CASE ...]
 
 A change that makes the pipeline faster must leave every output as it was.
 The cases, each converted with `pipeline.convert()` directly (the source is
-not moved):
+not moved); the references were made on 2026-10-17 (ramp unmix, sharpened
+vote, min area 2):
 
   003-*       the real design's render (data/roundtrip/003_..._sample), whole
-              image and --no-average, against its _ref_2 / _ref_noavg_2 BMP
+              image and --no-average, against its _ref_3 / _ref_noavg_3 BMP
   carpet-*    data/carpet_1_2/carpet_1_2.jpg (off-centre top/bottom axis) with
-              --width 200 --height 300 --reed 397 --density 500 --format bmp
+              --width 200 --height 300 --reed 39.7 --density 50 --format bmp
               and carpet_1_2_palette.txt: auto (left/right only), --symmetry
               both, both --no-average, both --stretch, lr --stretch, --piece bl
               (data/carpet_1_2/carpet_1_2_bl.png) and both
               --part (the part PNG + JSON, and the assembled BMP against the
-              `both` reference), against data/carpet_1_2/ref/
+              `both` reference), against data/carpet_1_2/ref2/
+  musa2-*     data/musa2/musa2_gen_bl.png (a Gemini quarter) with --width 200
+              --height 300 --reed 40 --density 50 --piece bl --format bmp:
+              the auto palette (--colors 8) and musa2_gen_bl_palette.txt,
+              against data/musa2/ref/
   realtest-*  the 8 runs of `realtest.run` (without the compare step) against
-              the BMPs of data/realtest/20260926-1131_f514403-dirty/
+              the BMPs of data/realtest/20261017-1659_7073749-dirty/
 
 Every case runs in its own process (--jobs as in `realtest.run`) and writes
 to data/realtest/golden/<YYYYMMDD-HHMM>_<git short hash>/<case>/ (run.log
 holds the console output); summary.txt has one line per case: identical, or
-how many knots differ. A missing reference is an error; `--make` converts
+how many pixels differ. A missing reference is an error; `--make` converts
 only the cases whose reference is missing and copies their output there
 (with its palette text; a part: the PNG and its JSON), never overwriting.
 """
@@ -46,6 +51,7 @@ from PIL import Image
 
 from img2texcelle import Options, convert
 from img2texcelle.assemble import assemble
+from img2texcelle.color import read_palette_txt
 from img2texcelle.output import palette_txt_path, part_json_path
 
 from . import render
@@ -53,9 +59,11 @@ from .run import MODES, OUT_ROOT, THREAD_VARS, Tee, auto_jobs, git_stamp, run_op
 
 RENDER_003 = "data/roundtrip/003_200X300_397X50_X_sample/003_200X300_397X50_X_render"
 CARPET = "data/carpet_1_2/carpet_1_2"
-CARPET_REF = "data/carpet_1_2/ref/carpet_1_2"
-REALTEST_REF = "data/realtest/20260926-1131_f514403-dirty"
-LOOM = {"width_cm": 200, "height_cm": 300, "reed": 397, "density": 500, "fmt": "bmp"}
+CARPET_REF = "data/carpet_1_2/ref2/carpet_1_2"
+MUSA2 = "data/musa2/musa2_gen_bl"
+MUSA2_REF = "data/musa2/ref/musa2_gen_bl"
+REALTEST_REF = "data/realtest/20261017-1659_7073749-dirty"
+LOOM = {"width_cm": 200, "height_cm": 300, "reed": 39.7, "density": 50, "fmt": "bmp"}
 
 
 @dataclass
@@ -63,7 +71,7 @@ class Case:
     name: str
     src: str
     ref: str                        # the reference output (a part case: the assembled BMP)
-    options: dict = field(default_factory=dict)  # Options keywords, "palette" a palette text
+    options: dict = field(default_factory=dict)  # Options keywords, "palette" a palette file
     design: str | None = None       # realtest: the design BMP, Options from `run_options`
     mode: str | None = None
     part_ref: str | None = None     # --part: the reference part PNG (its JSON next to it)
@@ -72,7 +80,8 @@ class Case:
         if self.design:
             return run_options(render.read_design(self.design), self.mode)
         kw = dict(self.options)
-        kw["palette"] = read_palette_txt(kw["palette"])
+        if "palette" in kw:
+            kw["palette"] = read_palette_txt(kw["palette"])
         return Options(**kw)
 
     @property
@@ -80,18 +89,11 @@ class Case:
         return [self.ref] + ([self.part_ref] if self.part_ref else [])
 
 
-def read_palette_txt(path):
-    """A <name>_palette.txt (index, R, G, B, #RRGGBB per line) -> uint8 (K, 3)."""
-    with open(path) as f:
-        rows = [line.split("\t") for line in f if line.strip()]
-    return np.array([[int(v) for v in row[1:4]] for row in rows], dtype=np.uint8)
-
-
 def cases():
     out = [
-        Case("003", RENDER_003 + ".jpg", RENDER_003 + "_ref_2.bmp",
+        Case("003", RENDER_003 + ".jpg", RENDER_003 + "_ref_3.bmp",
              {**LOOM, "palette": RENDER_003 + "_ref_palette.txt"}),
-        Case("003-noavg", RENDER_003 + ".jpg", RENDER_003 + "_ref_noavg_2.bmp",
+        Case("003-noavg", RENDER_003 + ".jpg", RENDER_003 + "_ref_noavg_3.bmp",
              {**LOOM, "palette": RENDER_003 + "_ref_palette.txt", "average": False}),
     ]
     carpet = {**LOOM, "palette": CARPET + "_palette.txt"}
@@ -107,6 +109,11 @@ def cases():
     out.append(Case("carpet-both-part", CARPET + ".jpg", CARPET_REF + "_both.bmp",
                     {**carpet, "symmetry": "both", "part": True},
                     part_ref=CARPET_REF + "_both_part.png"))
+    musa2 = {**LOOM, "reed": 40, "density": 50, "piece": "bl"}
+    out.append(Case("musa2-piece-bl-auto", MUSA2 + ".png", MUSA2_REF + "_auto.bmp",
+                    {**musa2, "colors": 8}))
+    out.append(Case("musa2-piece-bl-palette", MUSA2 + ".png", MUSA2_REF + "_palette.bmp",
+                    {**musa2, "palette": MUSA2 + "_palette.txt"}))
     for path in render.design_paths():
         name = render.read_design(path).name
         for variant, (_, _, ext) in render.VARIANTS.items():
@@ -140,15 +147,15 @@ def run_case(case, out_dir, echo):
 
 
 def differ(out, ref):
-    """'identical' / 'N knots differ (P%)' / a size mismatch, output against reference."""
+    """'identical' / 'N pixels differ (P%)' / a size mismatch, output against reference."""
     a, b = Image.open(out), Image.open(ref)
     if a.size != b.size:
         return f"size {a.size[0]}x{a.size[1]}, reference {b.size[0]}x{b.size[1]}"
     n = int((np.asarray(a.convert("RGB")) != np.asarray(b.convert("RGB"))).any(-1).sum())
     if n:
-        return f"{n} knots differ ({100 * n / (a.size[0] * a.size[1]):.3f}%)"
+        return f"{n} pixels differ ({100 * n / (a.size[0] * a.size[1]):.3f}%)"
     with open(out, "rb") as f, open(ref, "rb") as g:
-        return "identical" if f.read() == g.read() else "identical knots, the files differ"
+        return "identical" if f.read() == g.read() else "identical pixels, the files differ"
 
 
 def check(case, res):

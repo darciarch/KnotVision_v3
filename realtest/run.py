@@ -40,7 +40,6 @@ import numpy as np
 from PIL import Image
 
 from img2texcelle import Options, convert
-from img2texcelle.grid import default_min_area, knot_size_mm
 
 from . import compare, render
 
@@ -103,12 +102,12 @@ def sha256(path):
 def run_options(design, mode, debug_dir=None):
     """The Options of a run of `design` in `mode` (auto / none): the carpet
     size computed back from the grid, reed / density from the header, the
-    used yarns as the palette, the default min area, --stretch, BMP."""
+    used yarns as the palette, the default min area and sharpening,
+    --stretch, BMP."""
     width_cm, height_cm = design.carpet_cm
-    min_area = default_min_area(*knot_size_mm(width_cm, height_cm, *design.grid))
     return Options(width_cm, height_cm, reed=design.reed, density=design.density,
-                   palette=design.colors, min_area=min_area, symmetry=mode, stretch=True,
-                   fmt="bmp", debug_dir=debug_dir)
+                   palette=design.colors, symmetry=mode, stretch=True, fmt="bmp",
+                   debug_dir=debug_dir)
 
 
 def run_one(design_path, variant, mode, src, ideal_path, run_dir, echo=True):
@@ -126,8 +125,8 @@ def run_one(design_path, variant, mode, src, ideal_path, run_dir, echo=True):
         tee = Tee(sys.__stdout__, log) if echo else log
         with contextlib.redirect_stdout(tee), contextlib.redirect_stderr(tee):
             print(f"== {design.name} {variant} {mode}: {src} (sha256 {sha256(src)[:16]})\n"
-                  f"   Options(width_cm={width_cm!r}, height_cm={height_cm!r}, reed={design.reed}, "
-                  f"density={design.density}, {len(design.used)} yarns, min_area={min_area}, "
+                  f"   Options(width_cm={width_cm!r}, height_cm={height_cm!r}, reed={design.reed!r}, "
+                  f"density={design.density!r}, {len(design.used)} yarns, min_area={min_area}, "
                   f"symmetry={mode!r}, stretch=True, fmt='bmp')", flush=True)
             t = time.monotonic()
             convert(src, dst, opts)
@@ -135,7 +134,7 @@ def run_one(design_path, variant, mode, src, ideal_path, run_dir, echo=True):
             print(f"convert: {seconds:.0f} s", flush=True)
     out_size = Image.open(dst).size
     if out_size != (nx, ny):
-        raise SystemExit(f"ERROR: {dst} is {out_size[0]} x {out_size[1]} knots, the design "
+        raise SystemExit(f"ERROR: {dst} is {out_size[0]} x {out_size[1]} px, the design "
                          f"{nx} x {ny}")
     regions = os.path.join(run_dir, "regions.png") if mode == "none" else None
     res = compare.compare_files(design_path, dst, opts.min_area, mode, variant, run_dir,
@@ -151,7 +150,7 @@ def run_one(design_path, variant, mode, src, ideal_path, run_dir, echo=True):
 
 SUMMARY_HEAD = (f"{'design':<22} {'variant':<8} {'mode':<5} {'E':>8} {'E_p':>8} "
                 f"{'input':>6} {'thin':>6} {'foreign':>7} {'edge':>6} {'unexp':>6} "
-                f"{'lost 1 / 2-4 / 5-19 / 20+':<34} {'cleanup -/+':>12} {'top pair (knots, dE)':<34} "
+                f"{'lost 1 / 2-4 / 5-19 / 20+':<34} {'cleanup -/+':>12} {'top pair (pixels, dE)':<34} "
                 f"{'s':>5}")
 
 
@@ -160,7 +159,7 @@ def summary_line(name, res):
     lost = " ".join(f"{a}/{b}" for a, b in res["lost_components"].values())
     cleanup = f"{res['cleanup']['broke']}/{res['cleanup']['fixed']}" if "cleanup" in res else "-"
     top = res["confused"][0] if res["confused"] else None
-    pair = (f"{top['right']}->{top['output']} ({top['knots']}, {top['delta_e']})" if top else "-")
+    pair = (f"{top['right']}->{top['output']} ({top['pixels']}, {top['delta_e']})" if top else "-")
     t = res["types"]
     return (f"{name:<22} {res['variant']:<8} {res['mode']:<5} {pct(res['E']):>8} "
             f"{pct(res['E_p']) if 'E_p' in res else '-':>8} {t['input'] if 'E_p' in res else '-':>6} {t['thin']:>6} "

@@ -17,10 +17,11 @@ larger half (the carpet height then follows the image), with --stretch the
 half whose mirrored image fits the carpet ratio with the least distortion.
 
 Only the kept part is converted (`part_region`): the kept half of every
-copy-only axis plus a pad of PAD_KNOTS beyond the axis (reflected pixels,
-so the pad is what the mirror will put there), the whole extent of an
-averaged axis (both halves are evidence). The part without the pad is the
-output part; the full knot map is the part mirrored (`mirror_copy`).
+copy-only axis plus a pad of PAD_PX grid pixels beyond the axis (reflected
+source pixels, so the pad is what the mirror will put there), the whole
+extent of an averaged axis (both halves are evidence). The part without the
+pad is the output part; the full pixel map is the part mirrored
+(`mirror_copy`).
 """
 
 import itertools
@@ -35,7 +36,7 @@ AXIS_CONTRAST_AUTO = 0.4    # --symmetry auto takes an axis below this contrast
 AXIS_CONTRAST = 0.7         # below this an axis is worth a hint (auto) / a --symmetric cut (split)
 AXIS_CONTRAST_FORCED = 0.9  # --symmetry lr/tb/both use the measured position below this
 EXACT_MATCH = 0.35          # measure_axis match below which the halves match everywhere
-PAD_KNOTS = 20              # knots processed beyond a copy-only axis (see `part_region`)
+PAD_PX = 20                 # grid pixels processed beyond a copy-only axis (see `part_region`)
 AXIS_NAMES = {1: "left/right", 0: "top/bottom"}
 FLAGS = {1: "lr", 0: "tb"}
 PIECES = ("t", "b", "l", "r", "tl", "tr", "bl", "br")  # --piece names, in the image's orientation
@@ -264,7 +265,7 @@ def mirror_halves(img, axes, stretch_to=None, sides=None):
     With `stretch_to` = (width_cm, height_cm) the halves whose mirrored image
     is closest to the carpet ratio are kept (carpet_1_2: the bottom half,
     3.1% distortion, against 4.6% for the top half); the image is then stretched
-    onto the knot grid. A given `sides` (--piece: `centre_axes`) skips that
+    onto the pixel grid. A given `sides` (--piece: `centre_axes`) skips that
     choice. Returns (img, sides) with sides = {axis: 'left' / 'right' /
     'top' / 'bottom'} for every taken axis, the half `mirror_copy` copies
     from."""
@@ -306,15 +307,15 @@ def mirror_halves(img, axes, stretch_to=None, sides=None):
     return img, sides
 
 
-def part_region(px_w, px_h, axes, sides, pad=PAD_KNOTS):
-    """Which knots are converted and which are the output part.
+def part_region(px_w, px_h, axes, sides, pad=PAD_PX):
+    """Which pixels of the grid are converted and which are the output part.
 
-    Returns (region, part) as (x0, y0, x1, y1) knot rectangles of the
+    Returns (region, part) as (x0, y0, x1, y1) pixel rectangles of the
     px_w x px_h grid. Along a copy-only axis (`axes` from `find_axes`,
     `sides` from `mirror_halves`) the part is the kept half (an odd grid's
-    middle knot, centred on the axis, belongs to it) and the region adds
-    `pad` knots beyond the axis: the reach of `straighten_runs` (runs of 15,
-    window 9), `directional_mean` and `remove_islands`, so a knot of the
+    middle pixel, centred on the axis, belongs to it) and the region adds
+    `pad` pixels beyond the axis: the reach of `straighten_runs` (runs of 15,
+    window 9), `directional_mean` and `remove_islands`, so a pixel of the
     part is decided as in the whole image unless a structure crosses the
     pad. Along an averaged axis the region is the whole extent (the other
     half is evidence) and the part is still the kept half. No axis: both

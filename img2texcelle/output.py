@@ -9,9 +9,9 @@ from PIL import Image
 
 # output format -> file extensions (the first one is used for the default name)
 FORMATS = {"tiff": (".tiff", ".tif"), "bmp": (".bmp",)}
-PART_SUFFIX = "_part.png"   # --part: the kept part on the knot grid, plus _part.json
+PART_SUFFIX = "_part.png"   # --part: the kept part on the pixel grid, plus _part.json
 PART_FORMAT = "img2texcelle-part"
-PART_VERSION = 1
+PART_VERSION = 2  # 2: reed / density per 10 cm (1: per meter, as ppm)
 
 
 def format_from_extension(path):
@@ -38,7 +38,7 @@ def part_json_path(part_png_path):
 def save_indexed(labels, palette, path, fmt, ppm):
     """8-bit palette TIFF or BMP, uncompressed, like Texcelle's own files:
     index 0 is black and unused (yarns start at 1) and the resolution fields
-    hold points per meter (397 x 500 -> "397 x 500 dpi")."""
+    hold points per meter (reed / density 39.7 / 50 per 10 cm -> "397 x 500 dpi")."""
     im = Image.fromarray(labels + 1, "P")
     flat = [0, 0, 0] + palette.ravel().tolist()
     im.putpalette(flat + [0] * (768 - len(flat)))

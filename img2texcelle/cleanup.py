@@ -1,4 +1,4 @@
-"""Cleanup on the knot grid: islands."""
+"""Cleanup on the pixel grid: islands."""
 
 import numpy as np
 from scipy import ndimage

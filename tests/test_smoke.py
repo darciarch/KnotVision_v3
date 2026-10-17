@@ -11,8 +11,9 @@ from PIL import Image
 
 from img2texcelle import Options, convert
 from img2texcelle.assemble import assemble
-from img2texcelle.cli import main
+from img2texcelle.cli import build_parser, main
 from img2texcelle.color import parse_palette
+from img2texcelle.grid import compute_pixels
 from img2texcelle.symmetry import mirror_piece
 
 PALETTE = "#510A15,#FEF7D4,#D5A556"
@@ -38,7 +39,7 @@ def test_output_is_indexed_with_palette_only(tmp_path, fmt):
     src = tmp_path / "design.jpg"
     make_design(str(src))
     dst = tmp_path / f"design.{fmt}"
-    opts = Options(20, 30, reed=397, density=500, palette=parse_palette(PALETTE), fmt=fmt)
+    opts = Options(20, 30, reed=39.7, density=50, palette=parse_palette(PALETTE), fmt=fmt)
     labels, palette = convert(str(src), str(dst), opts)
 
     im = Image.open(dst)
@@ -60,41 +61,69 @@ def test_output_is_indexed_with_palette_only(tmp_path, fmt):
     assert len(txt) == 3
 
 
+def test_reed_and_density_are_per_10_cm(tmp_path):
+    """--reed / --density are points / rows per 10 cm: 200 x 300 cm at 40 / 50
+    is 800 x 1500 px, the header holds ten times them (points per meter)."""
+    assert compute_pixels(200, 300, 40, 50) == (800, 1500, 400, 500)
+    assert compute_pixels(200, 300, 39.7, 50) == (794, 1500, 397, 500)
+    src = tmp_path / "design.jpg"
+    make_design(str(src))
+    for fmt in ("bmp", "tiff"):
+        dst = tmp_path / f"design.{fmt}"
+        labels, _ = convert(str(src), str(dst), Options(20, 30, reed=40, density=50,
+                                                        palette=parse_palette(PALETTE), fmt=fmt))
+        im = Image.open(dst)
+        assert im.size == (80, 150) and labels.shape == (150, 80)
+        assert tuple(round(v) for v in im.info["dpi"]) == (400, 500)
+    # per-meter values (the old unit) give a 10x grid: an error that says why
+    with pytest.raises(SystemExit, match=r"per-meter values \(400 / 500\) give a 10x grid"):
+        convert(str(src), str(tmp_path / "old.bmp"),
+                Options(20, 30, reed=397, density=500, palette=parse_palette(PALETTE)))
+
+
+def test_options_and_cli_defaults_agree():
+    a = build_parser().parse_args(["x.jpg", "--width", "20", "--height", "30", "--reed", "40",
+                                   "--density", "50"])
+    o = Options(20, 30)
+    assert ((a.colors, a.merge, a.min_area, a.sharpen, a.format)
+            == (o.colors, o.merge, o.min_area, o.sharpen, o.fmt))
+
+
 def test_coarse_source_is_an_error(tmp_path):
     src = tmp_path / "small.jpg"
     make_design(str(src), 40, 60)
-    with pytest.raises(SystemExit, match="coarser than the knot grid"):
-        convert(str(src), str(tmp_path / "small.tiff"),
-                Options(20, 30, reed=397, density=500, palette=parse_palette(PALETTE)))
+    with pytest.raises(SystemExit, match="coarser than the pixel grid"):
+        convert(str(src), str(tmp_path / "small.bmp"),
+                Options(20, 30, reed=39.7, density=50, palette=parse_palette(PALETTE)))
 
 
 def test_aspect_mismatch_is_an_error(tmp_path):
     src = tmp_path / "wide.jpg"
     make_design(str(src), 600, 600)  # 50% off the 2:3 carpet
     with pytest.raises(SystemExit, match="use --stretch"):
-        convert(str(src), str(tmp_path / "wide.tiff"),
-                Options(20, 30, reed=397, density=500, palette=parse_palette(PALETTE)))
+        convert(str(src), str(tmp_path / "wide.bmp"),
+                Options(20, 30, reed=39.7, density=50, palette=parse_palette(PALETTE)))
     with pytest.raises(SystemExit, match="would distort it by 50.0%"):
-        convert(str(src), str(tmp_path / "wide.tiff"),
-                Options(20, 30, reed=397, density=500, palette=parse_palette(PALETTE),
+        convert(str(src), str(tmp_path / "wide.bmp"),
+                Options(20, 30, reed=39.7, density=50, palette=parse_palette(PALETTE),
                         stretch=True))
 
 
 def test_small_aspect_mismatch_stretch_or_follow_the_image(tmp_path, capsys):
     src = tmp_path / "wide.jpg"
     make_design(str(src), 420, 600)  # ratio 0.70 vs 0.667: 5% off
-    # --stretch: the requested size, the image is stretched onto the knot grid
-    labels, _ = convert(str(src), str(tmp_path / "wide.tiff"),
-                        Options(20, 30, reed=397, density=500, palette=parse_palette(PALETTE),
+    # --stretch: the requested size, the image is stretched onto the pixel grid
+    labels, _ = convert(str(src), str(tmp_path / "wide.bmp"),
+                        Options(20, 30, reed=39.7, density=50, palette=parse_palette(PALETTE),
                                 stretch=True))
     assert labels.shape == (150, 79)
     assert "5.0% distortion" in capsys.readouterr().out
     # default: the width is kept, the height follows the image: 20 x 28.6 cm
-    labels, _ = convert(str(src), str(tmp_path / "wide2.tiff"),
-                        Options(20, 30, reed=397, density=500, palette=parse_palette(PALETTE)))
+    labels, _ = convert(str(src), str(tmp_path / "wide2.bmp"),
+                        Options(20, 30, reed=39.7, density=50, palette=parse_palette(PALETTE)))
     assert labels.shape == (143, 79)
     out = capsys.readouterr().out
-    assert "*** CARPET 20 x 28.6 cm, KNOT GRID 79 x 143 ***" in out
+    assert "*** CARPET 20 x 28.6 cm, PIXEL GRID 79 x 143 ***" in out
     assert "4.8% shorter" in out and "--stretch fits 30 cm" in out
 
 
@@ -107,12 +136,12 @@ def test_off_centre_axis_keeps_the_larger_half(tmp_path, capsys):
     make_design(str(src))
     rgb = np.asarray(Image.open(src))[40:]  # 400x560, axis at row 259.5
     Image.fromarray(rgb).save(src, quality=92)
-    labels, _ = convert(str(src), str(tmp_path / "cut.tiff"),
-                        Options(20, 30, reed=397, density=500, palette=parse_palette(PALETTE)))
+    labels, _ = convert(str(src), str(tmp_path / "cut.bmp"),
+                        Options(20, 30, reed=39.7, density=50, palette=parse_palette(PALETTE)))
     out = capsys.readouterr().out
     assert "top/bottom axis at row 259.5 (20 px above the centre)" in out
     assert "bottom half (300 rows) kept and mirrored onto the top (260 rows): image 400x600" in out
-    assert "*** CARPET 20 x 30.0 cm, KNOT GRID 79 x 150 ***" not in out  # exact: no banner
+    assert "*** CARPET 20 x 30.0 cm, PIXEL GRID 79 x 150 ***" not in out  # exact: no banner
     assert labels.shape == (150, 79)
     assert np.array_equal(labels, labels[::-1]) and np.array_equal(labels, labels[:, ::-1])
     assert labels[75, 40] == 0 and labels[75, 8] == 1 and labels[57, 24] == 2
@@ -120,32 +149,32 @@ def test_off_centre_axis_keeps_the_larger_half(tmp_path, capsys):
 
 def test_no_average_and_pad_give_the_same_design(tmp_path, capsys):
     """Only the kept part plus a pad is converted. Against a run that converts
-    the whole grid (pad = the grid) the knots may differ only within the pad
+    the whole grid (pad = the grid) the pixels may differ only within the pad
     of an axis; on the synthetic design they do not differ at all."""
     src = tmp_path / "design.jpg"
     make_design(str(src))
-    base = dict(reed=397, density=500, palette=parse_palette(PALETTE), average=False)
-    whole, _ = convert(str(src), str(tmp_path / "whole.tiff"), Options(20, 30, pad=1000, **base))
+    base = dict(reed=39.7, density=50, palette=parse_palette(PALETTE), average=False)
+    whole, _ = convert(str(src), str(tmp_path / "whole.bmp"), Options(20, 30, pad=1000, **base))
     out = capsys.readouterr().out
     assert "copy only (--no-average)" in out
-    assert "part: knots [0, 40) x [0, 75) of 79 x 150 (40 x 75); converting 79 x 150 knots" in out
-    padded, _ = convert(str(src), str(tmp_path / "padded.tiff"), Options(20, 30, **base))
-    assert "converting 60 x 95 knots = 48% of the grid" in capsys.readouterr().out
+    assert "part: pixels [0, 40) x [0, 75) of 79 x 150 (40 x 75); converting 79 x 150 px" in out
+    padded, _ = convert(str(src), str(tmp_path / "padded.bmp"), Options(20, 30, **base))
+    assert "converting 60 x 95 px = 48% of the grid" in capsys.readouterr().out
     assert whole.shape == padded.shape == (150, 79)
     assert np.array_equal(padded, padded[:, ::-1]) and np.array_equal(padded, padded[::-1])
     diff = np.argwhere(whole != padded)
     assert len(diff) == 0, diff
     # the default (averaged) run of the symmetric design agrees as well
-    averaged, _ = convert(str(src), str(tmp_path / "avg.tiff"),
-                          Options(20, 30, reed=397, density=500, palette=parse_palette(PALETTE)))
-    assert "converting 79 x 150 knots" in capsys.readouterr().out
+    averaged, _ = convert(str(src), str(tmp_path / "avg.bmp"),
+                          Options(20, 30, reed=39.7, density=50, palette=parse_palette(PALETTE)))
+    assert "converting 79 x 150 px" in capsys.readouterr().out
     assert np.array_equal(averaged, padded)
 
 
 def test_part_and_assemble(tmp_path, capsys):
     src = tmp_path / "design.jpg"
     make_design(str(src))
-    opts = Options(20, 30, reed=397, density=500, palette=parse_palette(PALETTE), fmt="bmp")
+    opts = Options(20, 30, reed=39.7, density=50, palette=parse_palette(PALETTE), fmt="bmp")
     full, _ = convert(str(src), str(tmp_path / "design.bmp"), opts)
     png = tmp_path / "design_part.png"
     part, _ = convert(str(src), str(png), Options(**{**opts.__dict__, "part": True}))
@@ -175,7 +204,7 @@ def test_part_and_assemble(tmp_path, capsys):
     assert (tmp_path / "design_2_palette.txt").read_text() == (tmp_path / "design_palette.txt").read_text()
     assert tuple(round(v) for v in Image.open(image).info["dpi"]) == (397, 500)
 
-    # an editor saves RGB and edits a knot: matched by color, the edit is mirrored 4 times
+    # an editor saves RGB and edits a pixel: matched by color, the edit is mirrored 4 times
     rgb = Image.open(png).convert("RGB")
     a = np.asarray(rgb).copy()
     a[10, 10] = parse_palette(PALETTE)[2]
@@ -200,11 +229,28 @@ def test_part_and_assemble(tmp_path, capsys):
         assemble(str(png), "bmp")
 
 
+def test_assemble_reads_a_version_1_part(tmp_path):
+    """Part JSON version 1 held reed / density per meter; assemble uses only
+    ppm, grid, part, axes and palette, so it gives the same file."""
+    src = tmp_path / "design.jpg"
+    make_design(str(src))
+    png = tmp_path / "design_part.png"
+    convert(str(src), str(png), base_opts(part=True))
+    path = tmp_path / "design_part.json"
+    info = json.loads(path.read_text())
+    assert (info["version"], info["reed"], info["density"], info["ppm"]) == (2, 39.7, 50, [397, 500])
+    labels, image = assemble(str(png), "bmp")
+    path.write_text(json.dumps({**info, "version": 1, "reed": 397, "density": 500}))
+    labels1, image1 = assemble(str(png), "bmp")
+    assert np.array_equal(labels1, labels) and image1 != image
+    assert image1.read_bytes() == image.read_bytes()
+
+
 def test_part_without_symmetry_is_the_whole_grid(tmp_path):
     src = tmp_path / "design.jpg"
     make_design(str(src))
     png = tmp_path / "design_part.png"
-    part, _ = convert(str(src), str(png), Options(20, 30, reed=397, density=500,
+    part, _ = convert(str(src), str(png), Options(20, 30, reed=39.7, density=50,
                                                   palette=parse_palette(PALETTE), symmetry="none",
                                                   part=True))
     assert part.shape == (150, 79)
@@ -233,30 +279,30 @@ def make_pieces(tmp_path):
 
 
 def base_opts(**kw):
-    return Options(20, 30, reed=397, density=500, palette=parse_palette(PALETTE), **kw)
+    return Options(20, 30, reed=39.7, density=50, palette=parse_palette(PALETTE), **kw)
 
 
 def test_piece_half_and_quarter_match_the_mirrored_full_run(tmp_path, capsys):
-    """--piece t / tl must give the same knots as the mirrored full image run
+    """--piece t / tl must give the same pixels as the mirrored full image run
     with --symmetry tb / both --no-average (find_axes keeps top/left on the
     centre tie, the same side as the piece)."""
     paths = make_pieces(tmp_path)
-    half, _ = convert(str(paths["t"]), str(tmp_path / "t.tiff"), base_opts(piece="t"))
+    half, _ = convert(str(paths["t"]), str(tmp_path / "t.bmp"), base_opts(piece="t"))
     out = capsys.readouterr().out
     assert "piece t: image 400x300 mirrored to 400x600, top/bottom axis at the centre, copy only" in out
     assert "symmetry:" not in out and "rotated" not in out
-    assert "part: knots [0, 79) x [0, 75) of 79 x 150 (79 x 75); converting 79 x 95 knots = 63%" in out
-    ref, _ = convert(str(paths["t_full"]), str(tmp_path / "t_ref.tiff"),
+    assert "part: pixels [0, 79) x [0, 75) of 79 x 150 (79 x 75); converting 79 x 95 px = 63%" in out
+    ref, _ = convert(str(paths["t_full"]), str(tmp_path / "t_ref.bmp"),
                      base_opts(symmetry="tb", average=False))
     assert "top/bottom axis at row 299.5 (at the centre)" in capsys.readouterr().out
     assert half.shape == (150, 79) and np.array_equal(half, ref)
     assert np.array_equal(half, half[::-1])
 
-    quarter, _ = convert(str(paths["tl"]), str(tmp_path / "tl.tiff"), base_opts(piece="tl"))
+    quarter, _ = convert(str(paths["tl"]), str(tmp_path / "tl.bmp"), base_opts(piece="tl"))
     out = capsys.readouterr().out
     assert "piece tl: image 200x300 mirrored to 400x600, both axes at the centre, copy only" in out
-    assert "part: knots [0, 40) x [0, 75) of 79 x 150 (40 x 75); converting 60 x 95 knots = 48%" in out
-    ref, _ = convert(str(paths["tl_full"]), str(tmp_path / "tl_ref.tiff"),
+    assert "part: pixels [0, 40) x [0, 75) of 79 x 150 (40 x 75); converting 60 x 95 px = 48%" in out
+    ref, _ = convert(str(paths["tl_full"]), str(tmp_path / "tl_ref.bmp"),
                      base_opts(symmetry="both", average=False))
     assert quarter.shape == (150, 79) and np.array_equal(quarter, ref)
     assert np.array_equal(quarter, quarter[::-1]) and np.array_equal(quarter, quarter[:, ::-1])
@@ -265,8 +311,8 @@ def test_piece_half_and_quarter_match_the_mirrored_full_run(tmp_path, capsys):
 
 def test_piece_from_the_other_side_is_symmetric_and_kept(tmp_path, capsys):
     paths = make_pieces(tmp_path)
-    labels, _ = convert(str(paths["b"]), str(tmp_path / "b.tiff"), base_opts(piece="b"))
-    assert "part: knots [0, 79) x [75, 150) of 79 x 150" in capsys.readouterr().out
+    labels, _ = convert(str(paths["b"]), str(tmp_path / "b.bmp"), base_opts(piece="b"))
+    assert "part: pixels [0, 79) x [75, 150) of 79 x 150" in capsys.readouterr().out
     assert np.array_equal(labels, labels[::-1])
     assert labels[75, 40] == 0 and labels[75, 8] == 1 and labels[57, 24] == 2
     png = tmp_path / "br_part.png"
@@ -285,42 +331,42 @@ def test_piece_is_rotated_with_the_image(tmp_path, capsys):
     """The top half of the 2:3 design for a 30 x 20 (landscape) carpet: the
     full image is rotated counter-clockwise, so the piece becomes the left half."""
     paths = make_pieces(tmp_path)
-    labels, _ = convert(str(paths["t"]), str(tmp_path / "rot.tiff"),
-                        Options(30, 20, reed=397, density=500, palette=parse_palette(PALETTE), piece="t"))
+    labels, _ = convert(str(paths["t"]), str(tmp_path / "rot.bmp"),
+                        Options(30, 20, reed=39.7, density=50, palette=parse_palette(PALETTE), piece="t"))
     out = capsys.readouterr().out
     assert "image rotated 90 deg" in out
     assert ("piece l: image 400x300 mirrored to 400x600, left/right axis at the centre, copy only "
             "(rotated 90 deg to 600x400, piece t -> l)") in out
-    assert "part: knots [0, 60) x [0, 100) of 119 x 100 (60 x 100); converting 80 x 100 knots" in out
+    assert "part: pixels [0, 60) x [0, 100) of 119 x 100 (60 x 100); converting 80 x 100 px" in out
     assert labels.shape == (100, 119) and np.array_equal(labels, labels[:, ::-1])
     assert labels[50, 60] == 0 and labels[8, 50] == 1
 
 
 def test_piece_pad_rule(tmp_path, capsys):
     """Only the part plus the pad is converted: against an unlimited pad the
-    knots may differ only within 20 knots of an axis; the count is reported.
-    Also on the quarter upscaled 2x (a piece at the full image's pixel count:
+    pixels may differ only within 20 pixels of an axis; the count is reported.
+    Also on the quarter upscaled 2x (a piece at the full image's source pixel count:
     the scale doubles on the mirrored axes)."""
     paths = make_pieces(tmp_path)
     big = tmp_path / "tl_big.png"
     Image.open(paths["tl"]).resize((400, 600), Image.NEAREST).save(big)
     for name, path in (("crop", paths["tl"]), ("2x", big)):
-        padded, _ = convert(str(path), str(tmp_path / f"{name}.tiff"), base_opts(piece="tl"))
-        whole, _ = convert(str(path), str(tmp_path / f"{name}_whole.tiff"),
+        padded, _ = convert(str(path), str(tmp_path / f"{name}.bmp"), base_opts(piece="tl"))
+        whole, _ = convert(str(path), str(tmp_path / f"{name}_whole.bmp"),
                            base_opts(piece="tl", pad=5000))
-        assert "converting 79 x 150 knots = 100%" in capsys.readouterr().out
+        assert "converting 79 x 150 px = 100%" in capsys.readouterr().out
         assert np.array_equal(padded, padded[::-1]) and np.array_equal(padded, padded[:, ::-1])
         diff = np.argwhere(whole != padded)
         near = (np.abs(diff[:, 0] - 74.5) <= 20) | (np.abs(diff[:, 1] - 39) <= 20)
         assert near.all(), diff[~near]
-        assert len(diff) == 0, f"{name}: {len(diff)} knots differ within the pad"
+        assert len(diff) == 0, f"{name}: {len(diff)} pixels differ within the pad"
 
 
 def test_piece_with_symmetry_is_a_cli_error(tmp_path, capsys):
     with pytest.raises(SystemExit):
-        main([str(tmp_path / "nothing.png"), "--width", "20", "--height", "30", "--reed", "397",
-              "--density", "500", "--piece", "t", "--symmetry", "both"])
+        main([str(tmp_path / "nothing.png"), "--width", "20", "--height", "30", "--reed", "39.7",
+              "--density", "50", "--piece", "t", "--symmetry", "both"])
     assert "--piece t already fixes the mirror axes; drop --symmetry both" in capsys.readouterr().err
     assert not (tmp_path / "nothing").exists()
     with pytest.raises(ValueError, match="symmetry must stay 'auto'"):
-        convert("nothing.png", "x.tiff", base_opts(piece="t", symmetry="tb"))
+        convert("nothing.png", "x.bmp", base_opts(piece="t", symmetry="tb"))

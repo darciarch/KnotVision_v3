@@ -1,140 +1,146 @@
-"""Coverage unmixing: explain every source pixel as one yarn color or a mix of two."""
+"""Coverage unmixing: every source pixel is its nearest yarn, or a mix of two
+yarns where it lies on a ramp between them (a blurred edge)."""
 
 import numpy as np
-from scipy import ndimage
 
-from .cleanup import EIGHT
-from .color import sq_dist
+from .vote import DIRECTIONS
+
+RAMP_JUMP = 15.0     # delta E between a ramp pixel's two neighbours, more than this
+RAMP_OFF = 0.15      # the pixel's distance from the line between them, under this share of the jump
+RAMP_STEPS = (1, 2)  # source px from the pixel to each of its two neighbours
 
 
-def unmix(lab, pal_lab, margin=3.0, reach=0):
-    """Coverage fractions (h, w, K) of the palette colors for every pixel.
+def lab_dist(lab, pal_lab):
+    """Delta E (..., K) between Lab pixels and the palette colors, channel by
+    channel: a matmul (`color.sq_dist`) gives other last bits for another
+    batch size, so a tile would differ from the whole image."""
+    light, a, b = lab[..., 0], lab[..., 1], lab[..., 2]
+    d = np.empty(lab.shape[:-1] + (len(pal_lab),), dtype=np.float32)
+    for k in range(len(pal_lab)):
+        pl, pa, pb = pal_lab[k]
+        d[..., k] = np.sqrt((light - pl) ** 2 + (a - pa) ** 2 + (b - pb) ** 2)
+    return d
 
-    A pixel is explained either as one pure color or as a mix of two colors
-    (the Lab segment between them that passes closest to the pixel). Pure wins
-    unless a mix fits better by more than `margin` delta E, so pixels inside a
-    wide area of an in-between color stay that color.
 
-    With `reach` > 0 a pair is only allowed where both colors occur (as the
-    nearest pure color) within `reach` px: with many yarns some segment
-    between two unrelated colors passes through almost any color (a slightly
-    desaturated magenta line is exactly 30% purple + 70% orange), and only
-    neighbours can blur into a pixel.
+def ramp_geometry(q, e1, e2):
+    """The pixels `q` against the line from their neighbours `e1` to `e2`
+    (Lab, same shape (..., 3)): (jump, s, off) = the neighbours' distance,
+    the position of the pixel's projection along the line (0 at e1, 1 at e2)
+    and the pixel's distance from the line. Written out per channel, so every
+    pixel gets the same bits in any array."""
+    v0, v1, v2 = (e2[..., c] - e1[..., c] for c in range(3))
+    p0, p1, p2 = (q[..., c] - e1[..., c] for c in range(3))
+    vv = v0 * v0 + v1 * v1 + v2 * v2
+    s = (p0 * v0 + p1 * v1 + p2 * v2) / np.maximum(vv, np.float32(1e-6))
+    o0, o1, o2 = p0 - s * v0, p1 - s * v1, p2 - s * v2
+    return np.sqrt(vv), s, np.sqrt(o0 * o0 + o1 * o1 + o2 * o2)
 
-    A pair is only computed for the pixels it can win: a pixel within
-    `margin` of a pure color is never beaten by a mix (the offset is >= 0),
-    and with `reach` only pixels near both colors qualify (the real design's
-    render: 48% of the pixels need no pair at all, 92 s -> 10 s).
+
+def segment(q, pa, pb):
+    """(s, off) of the points `q` against the segments from `pa` to `pb` (all
+    (n, 3) Lab): the position of the closest point of the segment (0 at pa,
+    1 at pb) and the distance to it."""
+    v = [pb[:, c] - pa[:, c] for c in range(3)]
+    p = [q[:, c] - pa[:, c] for c in range(3)]
+    vv = v[0] * v[0] + v[1] * v[1] + v[2] * v[2]
+    s = np.clip((p[0] * v[0] + p[1] * v[1] + p[2] * v[2]) / np.maximum(vv, np.float32(1e-6)), 0, 1)
+    o = [q[:, c] - (pa[:, c] + s * v[c]) for c in range(3)]
+    return s, np.sqrt(o[0] * o[0] + o[1] * o[1] + o[2] * o[2])
+
+
+def tiles(lab, rows=256, r=max(RAMP_STEPS)):
+    """(y0, y1, ext) for row tiles of `lab` (h, w, ...): rows y0..y1 with `r`
+    rows above and below and `r` columns on both sides, the image's own
+    edge rows and columns repeated where the image ends. `ext[r + dy, r + dx]`
+    is then the neighbour (dy, dx) of the tile's first pixel, as in the whole
+    image, so a tile gives what the whole image gives."""
+    h = lab.shape[0]
+    pad = ((0, 0), (r, r)) + ((0, 0),) * (lab.ndim - 2)
+    for y0 in range(0, h, rows):
+        y1 = min(y0 + rows, h)
+        ys = np.clip(np.arange(y0 - r, y1 + r), 0, h - 1)
+        yield y0, y1, np.pad(lab[ys], pad, mode="edge")
+
+
+def neighbour(ext, oy, ox, shape, r=max(RAMP_STEPS)):
+    """The view of `ext` (from `tiles`) holding every tile pixel's neighbour
+    (oy, ox); `shape` = the tile's (rows, columns)."""
+    return ext[r + oy:r + oy + shape[0], r + ox:r + ox + shape[1]]
+
+
+def unmix(lab, pal_lab, margin=3.0, rows=256):
+    """Coverage fractions (h, w, K) of the palette colors for every source pixel.
+
+    A pixel is its nearest yarn, unless it lies on a ramp between two
+    different yarns: its two opposite neighbours at 1 or 2 px (in one of the
+    4 `vote.DIRECTIONS`) have different nearest yarns, are more than
+    RAMP_JUMP apart, and the pixel lies between them (0 < s < 1) within
+    RAMP_OFF of the jump from the line joining them (the largest jump wins).
+    Such a pixel is a mix of those two yarns when the palette segment between
+    them passes closer to it than the nearest yarn by more than `margin`
+    delta E; the position along the segment gives the fractions.
+
+    Gemini images do not hold the yarn colors exactly (17 delta E off on
+    average), so a mix of any two yarns explained flat middle tones: blue
+    leaves became navy + light blue. Only a pixel between two different
+    colors can be a blend. Runs on tiles of `rows` rows (`tiles`): the
+    distances never exist for the whole image, and every tile gives the
+    values of the whole image.
     """
     h, w, _ = lab.shape
     k = len(pal_lab)
-    px = lab.reshape(-1, 3)
-    pairs = [(a, b) for a in range(k) for b in range(a + 1, k)]
-    alpha = np.zeros((len(px), k), dtype=np.float32)
-    step = 1_000_000
-    near = None
-    if reach > 0:
-        nearest = np.concatenate([sq_dist(px[s0:s0 + step], pal_lab).argmin(1)
-                                  for s0 in range(0, len(px), step)]).reshape(h, w)
-        near = [ndimage.maximum_filter(nearest == c, size=2 * reach + 1).ravel()
-                for c in range(k)]
-        del nearest
-    for s0 in range(0, len(px), step):
-        p = px[s0:s0 + step]
-        d = np.sqrt(np.maximum(sq_dist(p, pal_lab), 0))
-        best_off = d.min(1) - margin
-        best_pair = np.full(len(p), -1, dtype=np.int16)
-        best_s = np.zeros(len(p), dtype=np.float32)
-        cand = best_off > 0
-        for i, (a, b) in enumerate(pairs):
-            ok = cand if near is None else cand & near[a][s0:s0 + step] & near[b][s0:s0 + step]
-            sel = np.flatnonzero(ok)
-            if not len(sel):
-                continue
-            q = p[sel]
-            dv = pal_lab[b] - pal_lab[a]
-            s = np.clip((q - pal_lab[a]) @ dv / (dv @ dv), 0, 1)
-            off = np.linalg.norm(q - (pal_lab[a] + s[:, None] * dv), axis=1)
-            hit = off < best_off[sel]
-            j = sel[hit]
-            best_off[j], best_pair[j], best_s[j] = off[hit], i, s[hit]
-        out = alpha[s0:s0 + step]
-        pure = best_pair < 0
-        out[np.nonzero(pure)[0], d.argmin(1)[pure]] = 1.0
-        for i, (a, b) in enumerate(pairs):
-            sel = best_pair == i
-            out[sel, a] = 1.0 - best_s[sel]
-            out[sel, b] = best_s[sel]
-    return alpha.reshape(h, w, k)
+    alpha = np.zeros((h, w, k), dtype=np.float32)
+    for y0, y1, ext in tiles(lab, rows):
+        shape = (y1 - y0, w)
+        d = lab_dist(ext, pal_lab)
+        nearest = d.argmin(-1)
+        own = neighbour(nearest, 0, 0, shape)
+        dmin = neighbour(d, 0, 0, shape).min(-1)
+        del d
+        q = neighbour(ext, 0, 0, shape)
+        best_jump = np.zeros(shape, dtype=np.float32)
+        best_a = np.zeros(shape, dtype=np.intp)
+        best_b = np.zeros(shape, dtype=np.intp)
+        for dy, dx in DIRECTIONS:
+            for st in RAMP_STEPS:
+                jump, s, off = ramp_geometry(q, neighbour(ext, -dy * st, -dx * st, shape),
+                                             neighbour(ext, dy * st, dx * st, shape))
+                a = neighbour(nearest, -dy * st, -dx * st, shape)
+                b = neighbour(nearest, dy * st, dx * st, shape)
+                ok = ((jump > RAMP_JUMP) & (s > 0) & (s < 1) & (off < RAMP_OFF * jump)
+                      & (a != b) & (jump > best_jump))
+                best_jump[ok], best_a[ok], best_b[ok] = jump[ok], a[ok], b[ok]
+        out = alpha[y0:y1]
+        ys, xs = np.nonzero(best_jump > 0)
+        a, b = best_a[ys, xs], best_b[ys, xs]
+        s, off = segment(q[ys, xs], pal_lab[a], pal_lab[b])
+        mix = off < dmin[ys, xs] - margin
+        my, mx = ys[mix], xs[mix]
+        pure = np.ones(shape, dtype=bool)
+        pure[my, mx] = False
+        py, px = np.nonzero(pure)
+        out[py, px, own[pure]] = 1.0
+        out[my, mx, a[mix]] = 1.0 - s[mix]
+        out[my, mx, b[mix]] = s[mix]
+    return alpha
 
 
-def blend_pairs(palette, max_off=0.15):
-    """{k: [(a, b), ...]} for palette colors k lying between colors a and b in RGB.
-
-    E.g. grey sits on the line between blue and cream, so a blurred blue/cream
-    edge looks grey even though the design has no grey there.
-    """
-    pal = palette.astype(np.float32)
-    out = {}
-    for k in range(len(pal)):
-        for a in range(len(pal)):
-            for b in range(a + 1, len(pal)):
-                if k in (a, b):
-                    continue
-                d = pal[b] - pal[a]
-                s = (pal[k] - pal[a]) @ d / (d @ d)
-                off = np.linalg.norm(pal[k] - (pal[a] + s * d))
-                if 0.15 < s < 0.85 and off < max_off * np.linalg.norm(d):
-                    out.setdefault(k, []).append((a, b))
+def edge_blends(lab, rows=256):
+    """True where a source pixel looks like a blend of its two neighbours
+    (the ramp test of `unmix` without yarns: for some direction and step
+    the neighbours are more than RAMP_JUMP apart and the pixel lies between
+    them, 0.15 < s < 0.85, within RAMP_OFF of the jump from their line). The
+    inside of a thin line is not a blend (its neighbours on both sides are
+    the same color), so its color still counts for the auto palette."""
+    h, w, _ = lab.shape
+    out = np.zeros((h, w), dtype=bool)
+    for y0, y1, ext in tiles(lab, rows):
+        shape = (y1 - y0, w)
+        q = neighbour(ext, 0, 0, shape)
+        hit = out[y0:y1]
+        for dy, dx in DIRECTIONS:
+            for st in RAMP_STEPS:
+                jump, s, off = ramp_geometry(q, neighbour(ext, -dy * st, -dx * st, shape),
+                                             neighbour(ext, dy * st, dx * st, shape))
+                hit |= (jump > RAMP_JUMP) & (s > 0.15) & (s < 0.85) & (off < RAMP_OFF * jump)
     return out
-
-
-def unmix_thin_blends(alpha, lab, palette, pal_lab, reach=7):
-    """Unmix thin strips of an in-between color into the two colors it blends.
-
-    A blurred blue/cream edge and a blurred 1px blue line both look grey. So a
-    thin strip of grey (removed by a 3x3 opening) is unmixed into blue/cream
-    when it is not attached to a wide grey area and one of the two colors is
-    nearby, or when it touches both colors. Wide areas of grey and the thin
-    edges/tips of those areas are kept. Modifies `alpha` in place and returns
-    the number of pixels changed.
-    """
-    labels = alpha.argmax(-1)
-    changed = 0
-    near = {}
-
-    def near_of(c):
-        if c not in near:
-            near[c] = ndimage.maximum_filter(labels == c, size=reach)
-        return near[c]
-
-    for k, pairs in blend_pairs(palette).items():
-        mask = labels == k
-        wide = ndimage.binary_opening(mask, structure=EIGHT)
-        thin = mask & ~wide
-        if not thin.any():
-            continue
-        comp, n = ndimage.label(mask, structure=EIGHT)
-        attached = np.zeros(n + 1, dtype=bool)
-        attached[np.unique(comp[wide])] = True
-        # a dense cluster of thin strips is hatching, not a blurred line
-        dense = ndimage.uniform_filter(thin.astype(np.float32), size=15) > 0.25
-        isolated = thin & ~attached[comp] & ~dense
-        best = np.full(labels.shape, np.inf, dtype=np.float32)
-        for a, b in pairs:
-            near_a, near_b = near_of(a), near_of(b)
-            ys, xs = np.nonzero(thin & ((near_a & near_b) | (isolated & (near_a | near_b))))
-            if not len(ys):
-                continue
-            q = lab[ys, xs]
-            dv = pal_lab[b] - pal_lab[a]
-            s = np.clip((q - pal_lab[a]) @ dv / (dv @ dv), 0, 1)
-            off = np.linalg.norm(q - (pal_lab[a] + s[:, None] * dv), axis=-1)
-            hit = off < best[ys, xs]
-            y, x = ys[hit], xs[hit]
-            best[y, x] = off[hit]
-            alpha[y, x] = 0.0
-            alpha[y, x, a] = 1.0 - s[hit]
-            alpha[y, x, b] = s[hit]
-            changed += len(y)
-    return changed

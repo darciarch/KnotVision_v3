@@ -108,7 +108,7 @@ def test_unclear_axis_is_named_in_auto_and_taken_when_forced(capsys):
 def test_part_region():
     # no axis: everything
     assert part_region(79, 150, {}, {}) == ((0, 0, 79, 150), (0, 0, 79, 150))
-    # copy-only axes: the kept half (odd: with the middle knot) plus the pad
+    # copy-only axes: the kept half (odd: with the middle pixel) plus the pad
     axes = {1: (0, False), 0: (-2, False)}
     assert part_region(79, 150, axes, {1: "left", 0: "top"}, 20) == ((0, 0, 60, 95), (0, 0, 40, 75))
     assert part_region(79, 150, axes, {1: "right", 0: "bottom"}, 20) == ((19, 55, 79, 150), (39, 75, 79, 150))
