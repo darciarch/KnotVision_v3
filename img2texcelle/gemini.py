@@ -19,6 +19,7 @@ from .apicommon import GenerationError
 # short name -> (model id, largest image size)
 MODELS = {
     "pro": ("gemini-3-pro-image", "4K"),
+    "banana": ("gemini-nano-banana-2.1", "4K"),
     "flash": ("gemini-3.1-flash-image", "4K"),
     "lite": ("gemini-3.1-flash-lite-image", "1K"),
 }
