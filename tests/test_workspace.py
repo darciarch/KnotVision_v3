@@ -1,4 +1,5 @@
-"""data/<name>/ handling: the source is moved once, after the run; outputs never overwrite."""
+"""The image's folder: a loose source is moved into data/<name>/ once, after the run;
+a source already in a folder under data/ stays; outputs never overwrite."""
 
 from PIL import Image
 
@@ -90,3 +91,28 @@ def test_part_output_names(tmp_path):
     make_jpg(src)
     paths = prepare_run(src, "part", root=tmp_path / "data")
     assert paths.image.name == "design_part.png" and paths.part_json.name == "design_part.json"
+
+
+def test_source_in_a_data_folder_stays_and_outputs_go_next_to_it(tmp_path):
+    data = tmp_path / "data"
+    src = data / "design" / "design_bl.png"
+    src.parent.mkdir(parents=True)
+    make_jpg(src)
+    paths = prepare_run(src, "bmp", root=data)
+    assert paths.run_dir == data / "design"
+    assert paths.image == data / "design" / "design_bl.bmp"
+    assert not finish_run(paths) and src.is_file()
+    deep = data / "a" / "b" / "x.jpg"
+    deep.parent.mkdir(parents=True)
+    make_jpg(deep)
+    assert prepare_run(deep, "tiff", root=data).image == data / "a" / "b" / "x.tiff"
+
+
+def test_loose_source_in_data_is_moved_into_its_folder(tmp_path):
+    data = tmp_path / "data"
+    data.mkdir()
+    src = data / "design.jpg"
+    make_jpg(src)
+    paths = prepare_run(src, "bmp", root=data)
+    assert paths.image == data / "design" / "design.bmp"
+    assert finish_run(paths) and (data / "design" / "design.jpg").is_file()

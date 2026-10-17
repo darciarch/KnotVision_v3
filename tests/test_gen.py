@@ -75,6 +75,11 @@ def make_src(path, fmt="PNG"):
     return path
 
 
+def home_src(root):
+    """An input already in its data/ folder, so a run does not move it."""
+    return make_src(root / "data" / "design" / "design.png")
+
+
 def ok_client(out=None):
     return FakeClient(reply([image_part(out or jpeg_bytes())]))
 
@@ -84,24 +89,27 @@ def test_output_names_never_overwrite(root):
     out = jpeg_bytes()
     c = ok_client(out)
     image, js, info = run("generate", src, root=root, client=c)
-    assert image == root / "data" / "design" / "design.jpg" and image.read_bytes() == out
-    assert js == root / "data" / "design" / "design_api.json"
-    assert run("generate", src, root=root, client=c)[0] == \
-        root / "data" / "design_2" / "design_2.jpg"
-    assert run("upscale", src, root=root, client=c)[0] == \
-        root / "data" / "design_up" / "design_up.jpg"
-    assert run("upscale", src, name="foo", root=root, client=c)[0] == \
-        root / "data" / "foo" / "foo.jpg"
-    assert src.is_file()  # the input is not moved
-    assert image.read_bytes() == out
-    assert info["input"] == {"path": "in/design.png", "width": 4, "height": 6,
+    home = root / "data" / "design"
+    assert image == home / "design_gen.jpg" and image.read_bytes() == out
+    assert js == home / "design_gen_api.json"
+    assert not src.exists() and (home / "design.png").is_file()  # the input is moved in
+    assert info["input"] == {"path": "data/design/design.png", "width": 4, "height": 6,
                              "sha256": info["input"]["sha256"]}
+    src = home / "design.png"
+    assert run("generate", src, root=root, client=c)[0] == home / "design_gen_2.jpg"
+    assert run("upscale", src, root=root, client=c)[0] == home / "design_up.jpg"
+    assert run("upscale", src, name="foo", root=root, client=c)[0] == home / "foo.jpg"
+    assert run("upscale", src, name="design", root=root, client=c)[0] == home / "design.jpg"
+    part = make_src(home / "design_bl.png")  # already in a data folder: stays there
+    assert run("upscale", part, root=root, client=c)[0] == home / "design_bl_up.jpg"
+    assert src.is_file() and part.is_file()
+    assert image.read_bytes() == out
     assert info["output"]["width"] == 6 and info["output"]["mime"] == "image/jpeg"
     assert info["usage"]["total_token_count"] == 2560
 
 
 def test_prompt_file(root):
-    src = make_src(root / "design.png")
+    src = home_src(root)
     (root / "prompts" / "carpet").mkdir()
     (root / "prompts" / "carpet" / "detail.txt").write_text("\nKeep the grid.\n\nMore detail.\n")
     c = ok_client()
@@ -139,7 +147,7 @@ def test_unsupported_input_is_an_error(root):
 
 
 def test_key_is_never_written(root, monkeypatch, capsys):
-    src = make_src(root / "design.png")
+    src = home_src(root)
     c, seen = ok_client(), []
     monkeypatch.setenv("GEMINI_API_KEY", KEY)
     monkeypatch.setattr("img2texcelle.gen.project_root", lambda: root)
@@ -147,7 +155,7 @@ def test_key_is_never_written(root, monkeypatch, capsys):
     (root / "prompts" / "detail.txt").write_text("More detail.")
     main(["upscale", str(src), "--prompt", "detail.txt", "--seed", "42"])
     assert seen == [KEY]
-    text = (root / "data" / "design_up" / "design_up_api.json").read_text()
+    text = (root / "data" / "design" / "design_up_api.json").read_text()
     assert json.loads(text)["prompt_file"] == "prompts/detail.txt"
     out = capsys.readouterr().out
     assert KEY not in text and KEY not in out
@@ -238,7 +246,7 @@ def test_build_config_sends_only_what_is_given():
 
 
 def test_model_and_size_defaults(root):
-    src = make_src(root / "design.png")
+    src = home_src(root)
     c = ok_client()
 
     def sent(**kw):
@@ -265,7 +273,7 @@ def test_resolve_model():
 
 
 def test_seed_random_or_given(root):
-    src = make_src(root / "design.png")
+    src = home_src(root)
     c = ok_client()
     _, js, info = run("generate", src, root=root, client=c)
     seed = c.calls[-1]["config"].seed
@@ -332,7 +340,7 @@ def run_openai(root, src, c, **kw):
 
 
 def test_openai_defaults(root, capsys):
-    src = make_src(root / "design.png")  # 4x6 = 2:3
+    src = home_src(root)  # 4x6 = 2:3
     out = png_bytes(color=(9, 9, 9))
     c = ok_openai(out)
     image, js, info = run_openai(root, src, c)
@@ -342,7 +350,7 @@ def test_openai_defaults(root, capsys):
     assert "input_fidelity" not in kw and "seed" not in kw
     assert kw["image"] == ("input.png", src.read_bytes(), "image/png")
     assert kw["prompt"] == "Upscale it."
-    assert image == root / "data" / "design_up" / "design_up.png" and image.read_bytes() == out
+    assert image == root / "data" / "design" / "design_up.png" and image.read_bytes() == out
     saved = json.loads(js.read_text())
     assert saved == info and saved["version"] == 3 and saved["provider"] == "openai"
     assert (saved["model"], saved["size"], saved["quality"], saved["fidelity"]) == \
@@ -361,7 +369,7 @@ def test_openai_defaults(root, capsys):
 
 
 def test_openai_models_quality_fidelity_aspect(root):
-    src = make_src(root / "design.png")
+    src = home_src(root)
     c = ok_openai()
     run_openai(root, src, c, model="2")
     assert (c.calls[-1]["model"], c.calls[-1]["quality"]) == ("gpt-image-2", "high")
@@ -444,7 +452,7 @@ def test_openai_resolve_model():
 
 
 def test_openai_key_only_its_own_and_never_written(root, monkeypatch, capsys):
-    src = make_src(root / "design.png")
+    src = home_src(root)
     c, seen = ok_openai(), []
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     monkeypatch.setenv("OPENAI_API_KEY", KEY)
@@ -453,7 +461,7 @@ def test_openai_key_only_its_own_and_never_written(root, monkeypatch, capsys):
     monkeypatch.setattr(gemini, "make_client", lambda key: pytest.fail("no Gemini client"))
     main(["upscale", str(src), "--provider", "openai", "--size", "1024X1536"])
     assert seen == [KEY] and c.calls[-1]["size"] == "1024x1536"
-    text = (root / "data" / "design_up" / "design_up_api.json").read_text()
+    text = (root / "data" / "design" / "design_up_api.json").read_text()
     out = capsys.readouterr().out
     assert KEY not in text and KEY not in out
     monkeypatch.delenv("OPENAI_API_KEY")

@@ -1,4 +1,4 @@
-"""img2texcelle.split: exactly equal halves/quarters into data/cropped_images/."""
+"""img2texcelle.split: exactly equal halves/quarters into the image's own folder."""
 
 import numpy as np
 import pytest
@@ -90,38 +90,41 @@ def test_keep_filters_and_validates():
         split_image(img, 2, "lr", keep=["tl"])
 
 
-def test_files_go_to_cropped_images_and_never_overwrite(tmp_path):
+def test_files_go_to_the_image_folder_and_never_overwrite(tmp_path):
     data = tmp_path / "data"
-    src = tmp_path / "design.jpeg"
+    data.mkdir()
+    src = data / "design.jpeg"
     mirrored_image(8, 12).save(src, quality=100)
     first = split_file(src, 4, keep=["tl"], root=data)
-    out = data / "cropped_images" / "design"
+    out = data / "design"
     assert first == [out / "design_tl.png"]
     assert Image.open(first[0]).size == (4, 6)
-    assert src.exists()  # the source stays in place
+    assert not src.exists() and (out / "design.jpeg").is_file()  # moved in with the parts
+    src = out / "design.jpeg"
     first[0].write_bytes(b"x")
     second = split_file(src, 4, keep=["tl"], root=data)
     assert second == [out / "design_tl_2.png"]  # same folder, new name
-    assert first[0].read_bytes() == b"x"
+    assert first[0].read_bytes() == b"x" and src.is_file()
     both = split_file(src, 2, "tb", root=data)
     assert [p.name for p in both] == ["design_top.png", "design_bottom.png"]
     assert {p.parent for p in both} == {out}
-    other = tmp_path / "other.png"
+    other = tmp_path / "other.png"  # outside data/: moved into data/other/
     mirrored_image(8, 12).save(other)
-    assert split_file(other, 4, keep=["br"], root=data)[0].parent == data / "cropped_images" / "other"
+    assert split_file(other, 4, keep=["br"], root=data)[0].parent == data / "other"
+    assert (data / "other" / "other.png").is_file()
 
 
 def test_main_argument_errors(tmp_path, monkeypatch):
     src = tmp_path / "design.png"
     mirrored_image(8, 12).save(src)
-    monkeypatch.setattr("img2texcelle.split.data_dir", lambda: tmp_path / "data")
+    monkeypatch.setattr("img2texcelle.workspace.data_dir", lambda: tmp_path / "data")
     with pytest.raises(SystemExit):
         main([str(src), "--parts", "2"])                   # no --axis
     with pytest.raises(SystemExit):
         main([str(src), "--parts", "4", "--keep", "left"])  # wrong part name
     main([str(src), "--parts", "4", "--keep", "tl,br"])
-    names = sorted(p.name for p in (tmp_path / "data" / "cropped_images" / "design").iterdir())
-    assert names == ["design_br.png", "design_tl.png"]
+    names = sorted(p.name for p in (tmp_path / "data" / "design").iterdir())
+    assert names == ["design.png", "design_br.png", "design_tl.png"]
 
 
 def test_cut_ranges():
@@ -183,12 +186,13 @@ def test_no_symmetry_cuts_at_the_centre(capsys):
 def test_symmetric_flags_from_main(tmp_path, monkeypatch):
     src = tmp_path / "design.png"
     off_centre_image(160, 240, 3, 2).save(src)
-    monkeypatch.setattr("img2texcelle.split.data_dir", lambda: tmp_path / "data")
-    out = tmp_path / "data" / "cropped_images" / "design"
+    monkeypatch.setattr("img2texcelle.workspace.data_dir", lambda: tmp_path / "data")
+    out = tmp_path / "data" / "design"
     main([str(src), "--parts", "2", "--axis", "lr", "--symmetric"])
     left, right = Image.open(out / "design_left.png"), Image.open(out / "design_right.png")
     assert left.size == (80, 242) and right.size == (83, 242)
     assert right.crop((0, 0, 80, 242)).transpose(LR).tobytes() == left.tobytes()
+    src = out / "design.png"  # moved in by the first split
     main([str(src), "--parts", "4", "--shift", "-3,-2"])
     tl, tr = Image.open(out / "design_tl.png"), Image.open(out / "design_tr.png")
     assert tl.size == (80, 120) and tr.size == (83, 120)

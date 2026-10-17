@@ -13,7 +13,7 @@ not moved):
               --width 200 --height 300 --reed 397 --density 500 --format bmp
               and carpet_1_2_palette.txt: auto (left/right only), --symmetry
               both, both --no-average, both --stretch, lr --stretch, --piece bl
-              (data/cropped_images/carpet_1_2/carpet_1_2_bl.png) and both
+              (data/carpet_1_2/carpet_1_2_bl.png) and both
               --part (the part PNG + JSON, and the assembled BMP against the
               `both` reference), against data/carpet_1_2/ref/
   realtest-*  the 8 runs of `realtest.run` (without the compare step) against
@@ -102,7 +102,7 @@ def cases():
                      ("lr-stretch", {"symmetry": "lr", "stretch": True})):
         out.append(Case(f"carpet-{name}", CARPET + ".jpg",
                         f"{CARPET_REF}_{name.replace('-', '_')}.bmp", {**carpet, **kw}))
-    out.append(Case("carpet-piece-bl", "data/cropped_images/carpet_1_2/carpet_1_2_bl.png",
+    out.append(Case("carpet-piece-bl", "data/carpet_1_2/carpet_1_2_bl.png",
                     CARPET_REF + "_piece_bl.bmp", {**carpet, "piece": "bl"}))
     out.append(Case("carpet-both-part", CARPET + ".jpg", CARPET_REF + "_both.bmp",
                     {**carpet, "symmetry": "both", "part": True},

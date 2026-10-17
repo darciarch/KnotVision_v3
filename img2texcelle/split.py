@@ -6,10 +6,11 @@
     python -m img2texcelle.split design.jpg --parts 2 --axis lr --symmetric   # cut on the real mirror axis
 
 Mirror-symmetric designs only need one half or quarter, so this writes the
-parts as lossless PNG into data/cropped_images/<stem>/<stem>_<part>.png, one
-folder per source image. A later run on the same image adds to that folder
-and never overwrites: <stem>_<part>_2.png, _3, ... The source image stays
-where it is.
+parts as lossless PNG <stem>_<part>.png into the image's own folder
+(`workspace.home_dir`): next to a source already in a folder under data/,
+else into data/<stem>/, where the source is moved after the parts are
+written. A later run adds to that folder and never overwrites:
+<stem>_<part>_2.png, _3, ...
 
 The cut is at the geometric centre; when a side has an odd number of pixels
 the middle column/row goes into both parts, so the parts have the same size.
@@ -22,19 +23,17 @@ both parts. --shift DX,DY sets the axis by hand.
 """
 
 import argparse
-from pathlib import Path
 
 from PIL import Image
 
 from .symmetry import AXIS_CONTRAST, AXIS_NAMES, describe_axis, measure_axis
-from .workspace import data_dir
+from .workspace import home_dir, move_source
 
 PART_NAMES = {
     (2, "lr"): ["left", "right"],
     (2, "tb"): ["top", "bottom"],
     (4, None): ["tl", "tr", "bl", "br"],
 }
-OUT_DIR_NAME = "cropped_images"
 
 
 def part_names(parts, axis):
@@ -145,11 +144,6 @@ def find_cuts(img, parts, axis=None, symmetric=False, shift=None):
     return found
 
 
-def output_dir(stem, root=None):
-    """data/cropped_images/<stem>/ (created on first use, reused afterwards)."""
-    return (Path(root) if root else data_dir()) / OUT_DIR_NAME / stem
-
-
 def free_path(out_dir, stem, name):
     """<stem>_<name>.png, or the first free <stem>_<name>_2.png, _3, ..."""
     i = 1
@@ -162,11 +156,11 @@ def free_path(out_dir, stem, name):
 
 
 def split_file(src, parts, axis=None, keep=None, root=None, symmetric=False, shift=None):
-    """Split image file `src` and write the parts as PNG. Returns the paths.
-    `symmetric` / `shift`: see `find_cuts`."""
-    src = Path(src).resolve()
-    if not src.is_file():
-        raise SystemExit(f"ERROR: source image not found: {src}")
+    """Split image file `src` and write the parts as PNG into its folder
+    (`home_dir`; `root` is the data directory), then move the source there
+    if it is not inside yet. Returns the paths. `symmetric` / `shift`: see
+    `find_cuts`."""
+    out_dir, src = home_dir(src, root)
     img = Image.open(src)
     img = img.convert("RGBA" if img.mode in ("RGBA", "LA", "PA") else "RGB")
     shifts = find_cuts(img, parts, axis, symmetric, shift)
@@ -176,13 +170,15 @@ def split_file(src, parts, axis=None, keep=None, root=None, symmetric=False, shi
         print(f"warning: the axis lies on a pixel {' and '.join(shared)} "
               f"({img.width}x{img.height}); it is included in both parts", flush=True)
     pieces = split_image(img, parts, axis, keep, shifts)
-    out_dir = output_dir(src.stem, root)
     out_dir.mkdir(parents=True, exist_ok=True)
     written = []
     for name, piece in pieces.items():
         path = free_path(out_dir, src.stem, name)
         piece.save(path, format="PNG")
         written.append(path)
+    target, moved = move_source(src, out_dir)
+    if moved:
+        print(f"source moved to {target}", flush=True)
     return written
 
 
@@ -190,9 +186,9 @@ def build_parser():
     p = argparse.ArgumentParser(
         prog="img2texcelle.split",
         description="Split a design image into 2 halves or 4 quarters, written as PNG "
-                    "into data/cropped_images/<name>/<name>_<part>.png (one folder per "
-                    "image, later runs add to it, nothing is overwritten). The source "
-                    "is not moved. The cut is at the centre unless --symmetric / --shift "
+                    "<name>_<part>.png into the image's folder: next to a source already "
+                    "in a folder under data/, else into data/<name>/, where the source is "
+                    "moved (later runs add to it, nothing is overwritten). The cut is at the centre unless --symmetric / --shift "
                     "put it on the real mirror axis; a pixel row/column on the axis goes "
                     "into both parts.")
     p.add_argument("src", help="design image (jpg/png)")

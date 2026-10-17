@@ -1,10 +1,10 @@
 """Make a source image with Google Gemini (Nano Banana) or OpenAI (GPT Image):
 one call, one image.
 
-    python -m img2texcelle.gen generate data/design.jpg                           # -> data/design/design.jpg
-    python -m img2texcelle.gen upscale data/cropped_images/design/design_bl.png   # -> data/design_bl_up/design_bl_up.jpg
-    python -m img2texcelle.gen upscale data/x.png --prompt carpet/detail.txt      # prompt: prompts/carpet/detail.txt
-    python -m img2texcelle.gen upscale data/x.png --provider openai --prompt openai/upscale.txt   # -> data/x_up/x_up.png
+    python -m img2texcelle.gen generate data/design.jpg                 # -> data/design/design_gen.jpg (the input moved to data/design/)
+    python -m img2texcelle.gen upscale data/design/design_bl.png        # -> data/design/design_bl_up.jpg
+    python -m img2texcelle.gen upscale data/x/x.png --prompt carpet/detail.txt   # prompt: prompts/carpet/detail.txt
+    python -m img2texcelle.gen upscale data/x/x.png --provider openai --prompt openai/upscale.txt   # -> data/x/x_up.png
 
 `generate` turns a source image plus text into a new design, `upscale`
 details and enlarges an existing image (a quarter from `img2texcelle.split`).
@@ -20,11 +20,12 @@ provider only (--size 1K/2K/4K, --thinking and --seed to google; --size WxH,
 take, or a model of the other provider, is an error before the call.
 
 The image comes back as JPEG (google) or PNG (openai) and is written unchanged
-to data/<name>/<name>.jpg / .png (name = the input's name for generate,
-<input>_up for upscale, or --name; when data/<name>/ exists, <name>_2,
-<name>_3, ... so nothing is overwritten) next to <name>_api.json, which records
-the provider, model, settings, prompt, seed and the input and output hashes.
-The input is not moved. The Google seed is always sent and recorded (random
+as <name>.jpg / .png into the input's folder (`workspace.home_dir`: next to an
+input already in a folder under data/, else data/<input>/, where the input is
+moved) together with <name>_api.json, which records the provider, model,
+settings, prompt, seed and the input and output hashes. name = <input>_gen for
+generate, <input>_up for upscale, or --name; when it is taken, <name>_2,
+<name>_3, ... so nothing is overwritten. The Google seed is always sent and recorded (random
 unless --seed), so a result can be tried again with the same seed; that gives
 a very close image, not an identical one. The OpenAI API has no seed.
 """
@@ -44,13 +45,13 @@ from PIL import Image
 
 from . import gemini, openai_image
 from .apicommon import GenerationError, image_ext, load_api_key
-from .workspace import data_dir, project_root
+from .workspace import data_dir, home_dir, move_source, project_root
 
 PROVIDERS = {"google": gemini, "openai": openai_image}
 SDKS = {"google": "google-genai", "openai": "openai"}
 
 SUBCOMMANDS = {
-    "generate": {"prompt": "generate.txt", "suffix": "", "model": "flash",  # the google default
+    "generate": {"prompt": "generate.txt", "suffix": "_gen", "model": "flash",  # the google default
                  "help": "a new design from a source image and the prompt"},
     "upscale": {"prompt": "upscale.txt", "suffix": "_up", "model": "flash",
                 "help": "detail and enlarge an existing image"},
@@ -80,13 +81,15 @@ def read_prompt(root, name):
     return path, text
 
 
-def free_run_dir(data, name):
-    """data/<name>/, or the first free data/<name>_2/, _3, ..."""
+def free_output(run_dir, name, ext):
+    """(image, json) <name><ext> + <name>_api.json under run_dir, or the first
+    free <name>_2, _3, ... (neither file may exist)."""
     i = 1
     while True:
-        run_dir = data / (name if i == 1 else f"{name}_{i}")
-        if not run_dir.exists():
-            return run_dir
+        base = name if i == 1 else f"{name}_{i}"
+        image, json_path = run_dir / (base + ext), run_dir / f"{base}_api.json"
+        if not image.exists() and not json_path.exists():
+            return image, json_path
         i += 1
 
 
@@ -165,8 +168,9 @@ def openai_settings(model_id, qualities, size, aspect, thinking, seed, quality, 
 def run(command, src, *, provider="google", prompt=None, model=None, size=None, aspect=None,
         thinking=None, seed=None, quality=None, fidelity=None, name=None, root=None,
         client=None):
-    """One image call on image file `src`; writes data/<name>/<name>.<ext>
-    and <name>_api.json and returns (image path, json path, the JSON dict).
+    """One image call on image file `src`; writes <name>.<ext> and
+    <name>_api.json into the input's folder (`home_dir`, the input is moved
+    there if it is not inside yet) and returns (image path, json path, the JSON dict).
     `provider` is google or openai; `prompt` is the prompt file relative to
     prompts/ (default <command>.txt). `root` is the project root (prompts/,
     .env, data/); `client` replaces the real one (tests). Everything is
@@ -175,9 +179,7 @@ def run(command, src, *, provider="google", prompt=None, model=None, size=None, 
     spec = SUBCOMMANDS[command]
     api = PROVIDERS[provider]
     root = Path(root) if root else project_root()
-    src = Path(src).resolve()
-    if not src.is_file():
-        raise SystemExit(f"ERROR: source image not found: {src}")
+    run_dir, src = home_dir(src, data_dir(root))
     data = src.read_bytes()
     fmt, width, height = image_info(data)
     if fmt not in MIMES:
@@ -225,9 +227,9 @@ def run(command, src, *, provider="google", prompt=None, model=None, size=None, 
             fidelity=fidelity)
     seconds = time.monotonic() - t0
 
-    run_dir = free_run_dir(data_dir(root), name or src.stem + spec["suffix"])
-    run_dir.mkdir(parents=True)
-    image = run_dir / (run_dir.name + image_ext(out, mime))
+    src, moved = move_source(src, run_dir)  # first, so the free name never is the input's
+    image, json_path = free_output(run_dir, name or src.stem + spec["suffix"],
+                                   image_ext(out, mime))
     image.write_bytes(out)
     _, out_w, out_h = image_info(out)
     info = {
@@ -256,12 +258,13 @@ def run(command, src, *, provider="google", prompt=None, model=None, size=None, 
         "seconds": round(seconds, 1),
         "sdk": f"{SDKS[provider]} {version(SDKS[provider])}",
     }
-    json_path = run_dir / f"{run_dir.name}_api.json"
     json_path.write_text(json.dumps(info, indent=2, ensure_ascii=False) + "\n")
     print(f"{shown(image, Path.cwd())}  ({out_w}x{out_h}, {settings}{seed_text}, "
           f"{seconds:.0f} s)")
     if text:
         print(f"model: {text}")
+    if moved:
+        print(f"input moved to {shown(src, Path.cwd())}")
     return image, json_path, info
 
 
@@ -296,7 +299,8 @@ def size_arg(value):
 
 def build_parser():
     common = argparse.ArgumentParser(add_help=False)
-    common.add_argument("src", help="input image (jpg/png/webp); it is not moved")
+    common.add_argument("src", help="input image (jpg/png/webp); moved into data/<name>/ "
+                        "unless it is already in a folder under data/")
     common.add_argument("--provider", choices=list(PROVIDERS), default="google",
                         help="google (Gemini, the default) or openai (GPT Image); every flag "
                              "below that belongs to one provider says so, and giving it with the "
@@ -334,13 +338,15 @@ def build_parser():
                         help="openai only: input fidelity, how closely the input is kept "
                              "(input_fidelity; not sent unless given)")
     common.add_argument("--name", type=name_arg, default=None,
-                        help="output name: data/<name>/<name>.jpg (.png with openai) (default: "
-                             "the input's name for generate, <input>_up for upscale)")
+                        help="output name: <name>.jpg (.png with openai) in the input's "
+                             "folder (default: <input>_gen for generate, <input>_up for "
+                             "upscale)")
     p = argparse.ArgumentParser(
         prog="python -m img2texcelle.gen",
         description="One image call to Google Gemini (Nano Banana) or OpenAI (GPT Image): "
-                    "input image + prompt -> data/<name>/<name>.jpg (google) or .png (openai) "
-                    "+ <name>_api.json. Nothing is overwritten and the input is not moved. The "
+                    "input image + prompt -> <name>.jpg (google) or .png (openai) + "
+                    "<name>_api.json in the input's folder (data/<input>/ for an input not yet "
+                    "in a folder under data/; it is moved there). Nothing is overwritten. The "
                     "key is read from GEMINI_API_KEY or OPENAI_API_KEY (only the chosen "
                     "provider's), from the environment or the project's .env.")
     sub = p.add_subparsers(dest="command", required=True)
