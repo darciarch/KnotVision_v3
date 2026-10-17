@@ -102,15 +102,15 @@ def test_output_names_never_overwrite(root):
 
 def test_prompt_file(root):
     src = make_src(root / "design.png")
-    (root / "prompts" / "fom").mkdir()
-    (root / "prompts" / "fom" / "detail.txt").write_text("\nKeep the grid.\n\nMore detail.\n")
+    (root / "prompts" / "carpet").mkdir()
+    (root / "prompts" / "carpet" / "detail.txt").write_text("\nKeep the grid.\n\nMore detail.\n")
     c = ok_client()
     info = run("upscale", src, root=root, client=c)[2]           # default: prompts/upscale.txt
     assert c.calls[-1]["contents"][0] == "Upscale it."
     assert (info["prompt_file"], info["prompt"]) == ("prompts/upscale.txt", "Upscale it.")
-    info = run("upscale", src, prompt="fom/detail.txt", root=root, client=c)[2]
+    info = run("upscale", src, prompt="carpet/detail.txt", root=root, client=c)[2]
     assert c.calls[-1]["contents"][0] == "Keep the grid.\n\nMore detail."  # nothing added
-    assert info["prompt_file"] == "prompts/fom/detail.txt"
+    assert info["prompt_file"] == "prompts/carpet/detail.txt"
     assert info["prompt"] == "Keep the grid.\n\nMore detail."
     assert "template" not in info and "extra_prompt" not in info
     part = c.calls[-1]["contents"][1]
@@ -425,11 +425,11 @@ def test_check_size():
 
 def test_largest_size():
     assert openai_image.largest_size(2, 3) == "2352x3520"
-    assert openai_image.largest_size(1696, 2656) == "2304x3600"  # the fom quarter
+    assert openai_image.largest_size(1697, 2624) == "2304x3568"  # the carpet_1_2 quarter
     assert openai_image.largest_size(3, 2) == "3520x2352"        # the transpose
     assert openai_image.largest_size(1, 1) == "2880x2880"
     assert openai_image.largest_size(1, 3) == "1280x3840"
-    for w, h in ((2, 3), (1696, 2656), (3, 2), (1, 1), (1, 3), (3, 1), (5, 7)):
+    for w, h in ((2, 3), (1697, 2624), (3, 2), (1, 1), (1, 3), (3, 1), (5, 7)):
         openai_image.check_size(openai_image.largest_size(w, h))  # always allowed
     with pytest.raises(SystemExit, match="ratio 1:4 is outside"):
         openai_image.largest_size(1, 4)

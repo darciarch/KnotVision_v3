@@ -3,7 +3,7 @@ one call, one image.
 
     python -m img2texcelle.gen generate data/design.jpg                           # -> data/design/design.jpg
     python -m img2texcelle.gen upscale data/cropped_images/design/design_bl.png   # -> data/design_bl_up/design_bl_up.jpg
-    python -m img2texcelle.gen upscale data/x.png --prompt fom/detail.txt         # prompt: prompts/fom/detail.txt
+    python -m img2texcelle.gen upscale data/x.png --prompt carpet/detail.txt      # prompt: prompts/carpet/detail.txt
     python -m img2texcelle.gen upscale data/x.png --provider openai --prompt openai/upscale.txt   # -> data/x_up/x_up.png
 
 `generate` turns a source image plus text into a new design, `upscale`
@@ -302,7 +302,7 @@ def build_parser():
                              "below that belongs to one provider says so, and giving it with the "
                              "other one is an error")
     common.add_argument("--prompt", metavar="FILE", default=None,
-                        help="prompt file relative to prompts/, e.g. fom/detail.txt; its whole "
+                        help="prompt file relative to prompts/, e.g. carpet/detail.txt; its whole "
                              "text is the prompt (default: <subcommand>.txt)")
     short = {p: ", ".join(f"{k} = {v[0]}" for k, v in api.MODELS.items())
              for p, api in PROVIDERS.items()}

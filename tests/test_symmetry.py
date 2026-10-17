@@ -61,7 +61,7 @@ def test_band_only_symmetry_is_an_axis_but_not_an_exact_match():
 
 
 def test_narrow_band_is_an_unclear_axis():
-    """A mirror band of only 8% of the height (fom's top/bottom: 0.57)."""
+    """A mirror band of only 8% of the height (carpet_1_2's top/bottom: 0.45)."""
     shift, contrast, _ = measure_axis(band_only_image(band=0.08, seed=5), 0)
     assert shift == -60 and AXIS_CONTRAST_AUTO <= contrast < AXIS_CONTRAST
 
@@ -113,16 +113,16 @@ def test_part_region():
     assert part_region(79, 150, axes, {1: "left", 0: "top"}, 20) == ((0, 0, 60, 95), (0, 0, 40, 75))
     assert part_region(79, 150, axes, {1: "right", 0: "bottom"}, 20) == ((19, 55, 79, 150), (39, 75, 79, 150))
     # an averaged axis: the whole extent is converted, the part is still the kept half
-    assert part_region(794, 1566, {1: (0, True), 0: (-256, False)}, {1: "left", 0: "bottom"}) \
-        == ((0, 763, 794, 1566), (0, 783, 397, 1566))
+    assert part_region(794, 1547, {1: (1, True), 0: (-192, False)}, {1: "left", 0: "bottom"}) \
+        == ((0, 753, 794, 1547), (0, 773, 397, 1547))
     # the pad never leaves the grid
     assert part_region(10, 10, {1: (0, False)}, {1: "left"}, 20) == ((0, 0, 10, 10), (0, 0, 5, 10))
 
 
 def test_half_sizes_and_mirror_half():
-    assert half_sizes(5056, -256) == (2400, 2656)  # fom: axis at row 2399.5
-    assert mirrored_size(5056, -256, "top") == 4800
-    assert mirrored_size(5056, -256, "bottom") == 5312
+    assert half_sizes(5056, -192) == (2432, 2624)  # carpet_1_2: axis at row 2431.5
+    assert mirrored_size(5056, -192, "top") == 4864
+    assert mirrored_size(5056, -192, "bottom") == 5248
     assert half_sizes(10, 3) == (7, 4)  # axis on column 6: in both halves
     assert (mirrored_size(10, 3, "left"), mirrored_size(10, 3, "right")) == (13, 7)
     cols = np.arange(10, dtype=np.uint8)[None, :, None].repeat(2, 0).repeat(3, 2)

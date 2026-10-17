@@ -70,16 +70,21 @@ def build_parser():
     return p
 
 
-def main(argv=None):
-    p = build_parser()
-    a = p.parse_args(argv)
+def make_options(p, a):
+    """Options from the parsed arguments `a` of `build_parser()` `p`."""
     if a.piece and a.symmetry != "auto":
         p.error(f"--piece {a.piece} already fixes the mirror axes; drop --symmetry {a.symmetry}")
-    opts = Options(
+    return Options(
         width_cm=a.width, height_cm=a.height, reed=a.reed, density=a.density,
         colors=a.colors, palette=parse_palette(a.palette) if a.palette else None,
         merge=a.merge, min_area=a.min_area, symmetry=a.symmetry, average=a.average,
         piece=a.piece, stretch=a.stretch, fmt=a.format, part=a.part, debug_dir=a.debug_dir)
+
+
+def main(argv=None):
+    p = build_parser()
+    a = p.parse_args(argv)
+    opts = make_options(p, a)
     paths = prepare_run(a.src, "part" if a.part else a.format)
     try:
         convert(str(paths.source), str(paths.image), opts)

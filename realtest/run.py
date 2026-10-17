@@ -100,18 +100,26 @@ def sha256(path):
         return hashlib.sha256(f.read()).hexdigest()
 
 
+def run_options(design, mode, debug_dir=None):
+    """The Options of a run of `design` in `mode` (auto / none): the carpet
+    size computed back from the grid, reed / density from the header, the
+    used yarns as the palette, the default min area, --stretch, BMP."""
+    width_cm, height_cm = design.carpet_cm
+    min_area = default_min_area(*knot_size_mm(width_cm, height_cm, *design.grid))
+    return Options(width_cm, height_cm, reed=design.reed, density=design.density,
+                   palette=design.colors, min_area=min_area, symmetry=mode, stretch=True,
+                   fmt="bmp", debug_dir=debug_dir)
+
+
 def run_one(design_path, variant, mode, src, ideal_path, run_dir, echo=True):
     """One conversion plus its comparison, meant for a fresh process; returns
     the compare numbers with the run's seconds and peak RSS. `echo`: the
     console output also goes to the console, not only to run.log."""
     design = render.read_design(design_path)
     os.makedirs(run_dir, exist_ok=True)
-    width_cm, height_cm = design.carpet_cm
     nx, ny = design.grid
-    min_area = default_min_area(*knot_size_mm(width_cm, height_cm, nx, ny))
-    opts = Options(width_cm, height_cm, reed=design.reed, density=design.density,
-                   palette=design.colors, min_area=min_area, symmetry=mode, stretch=True,
-                   fmt="bmp", debug_dir=run_dir)
+    opts = run_options(design, mode, debug_dir=run_dir)
+    width_cm, height_cm, min_area = opts.width_cm, opts.height_cm, opts.min_area
     dst = os.path.join(run_dir, f"{design.name}_{variant}_{mode}.bmp")
     log_path = os.path.join(run_dir, "run.log")
     with open(log_path, "w") as log:

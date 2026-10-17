@@ -2,10 +2,10 @@
 
 One measurement (`measure_axis`) serves both the pipeline (`--symmetry`) and
 `img2texcelle.split --symmetric`. It has to work on designs whose medallion is
-off centre: in data/fomggggggbro the top/bottom axis is at row 2399.5 of
-5056, 128 px above the centre, and only the medallion mirrors exactly there
-(the crowns and corner motifs were drawn 100+ px away from their mirror
-positions, the fine ornament never matches). So the axis is judged from the
+off centre: in data/carpet_1_2 the top/bottom axis is at row 2431.5 of
+5056, 96 px above the centre, and only the medallion and the motifs beside
+it mirror there (a crown at the top, an urn at the bottom, the fine
+ornament never matches). So the axis is judged from the
 rows that meet at the cut, not from the whole image, and a second number
 tells whether the halves match everywhere (then their evidence may be
 averaged) or only near the axis (then one half is copied).
@@ -115,15 +115,16 @@ def measure_axis(img, axis, margin=0.25, band=0.15, far=32):
     size around each candidate axis, then refines at full resolution.
 
     `contrast` = mirror error at the best axis / best error more than `far`
-    px away from it: 0 = perfect mirror, ~1 = no axis (flat curve). Measured
-    2026-09-17: the real design 0.00, a scanned design 0.16, a Gemini render
-    0.12 left/right and 0.57 top/bottom (medallion mirrors, crowns don't);
-    Gemini quarter renders (no symmetry) 0.79-0.99. Threshold AXIS_CONTRAST.
+    px away from it: 0 = perfect mirror, ~1 = no axis (flat curve). Measured:
+    the real design 0.00, a scanned design 0.16 (2026-09-17), the Gemini
+    render data/carpet_1_2 0.13 left/right and 0.45 top/bottom (the medallion
+    mirrors, the crown and the urn don't), its bottom-left quarter (no
+    symmetry) 0.97 / 0.90 (2026-09-26). Threshold AXIS_CONTRAST.
 
     `match` = whole-image mirror error at that axis / error of a 32 px shift
     (1/4 size): below EXACT_MATCH the halves match everywhere (the real
-    design 0.00-0.02, Gemini renders 0.07-0.27 left/right), otherwise only
-    near the axis (the Gemini render above: 1.00 top/bottom).
+    design 0.00-0.02, Gemini renders 0.07-0.27 left/right, carpet_1_2 0.14),
+    otherwise only near the axis (carpet_1_2: 1.06 top/bottom).
     """
     w, h = img.size
     c = max(1, min(8, min(w, h) // 128))
@@ -162,8 +163,8 @@ def describe_axis(axis, size, shift):
 def half_sizes(size, shift):
     """Pixels in the two halves (left/top, right/bottom) cut at the mirror
     axis (size - 1 + shift) / 2 (`shift` from `measure_axis`); a pixel row
-    on the axis counts in both halves. fom: 5056 rows, shift -256 -> 2400
-    above and 2656 below the axis."""
+    on the axis counts in both halves. carpet_1_2: 5056 rows, shift -192 ->
+    2432 above and 2624 below the axis."""
     twice = size - 1 + shift  # the axis is at twice / 2
     return twice // 2 + 1, size - (twice + 1) // 2
 
@@ -206,7 +207,7 @@ def find_axes(img, mode="auto", average=True):
     """Decide the symmetric axes (`mode`: auto / none / lr / tb / both).
 
     `auto` takes an axis whose contrast is below AXIS_CONTRAST_AUTO; one
-    between that and AXIS_CONTRAST (fom top/bottom: 0.57) is not used but
+    between that and AXIS_CONTRAST (carpet_1_2 top/bottom: 0.45) is not used but
     named, with the --symmetry flag that forces it. `lr` / `tb` / `both`
     take the axis regardless, at the measured position when its contrast is
     below AXIS_CONTRAST_FORCED, otherwise at the centre with a warning (a
@@ -257,12 +258,12 @@ def mirror_halves(img, axes, stretch_to=None, sides=None):
     (only the kept half and a reflected pad are converted, `part_region`).
 
     `axes` is `find_axes`' result. Without `stretch_to` the larger half is
-    kept: nothing is cropped, the image only grows (fom: 3392x5056 with the
-    axis 128 px above the centre becomes 3392x5312 from its bottom half) and
-    the carpet height follows the new image ratio (`grid.fit_carpet`). With
-    `stretch_to` = (width_cm, height_cm) the halves whose mirrored image is
-    closest to the carpet ratio are kept (fom: the bottom half, 4.4%
-    distortion, against 6.0% for the top half); the image is then stretched
+    kept: nothing is cropped, the image only grows (carpet_1_2: 5056 rows
+    with the axis 96 px above the centre become 5248 from its bottom half)
+    and the carpet height follows the new image ratio (`grid.fit_carpet`).
+    With `stretch_to` = (width_cm, height_cm) the halves whose mirrored image
+    is closest to the carpet ratio are kept (carpet_1_2: the bottom half,
+    3.1% distortion, against 4.6% for the top half); the image is then stretched
     onto the knot grid. A given `sides` (--piece: `centre_axes`) skips that
     choice. Returns (img, sides) with sides = {axis: 'left' / 'right' /
     'top' / 'bottom'} for every taken axis, the half `mirror_copy` copies

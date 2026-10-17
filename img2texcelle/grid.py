@@ -65,8 +65,8 @@ def fit_carpet(img, width_cm, height_cm, stretch, max_off=MAX_ASPECT_OFF, label=
     two ratios; up to `max_off` is accepted and printed, more is an error.
     Without `stretch` nothing is stretched: the width is kept and the height
     follows the image ratio, so the knot grid grows or shrinks with the
-    image (fom's mirrored 3392x5312 gives 200 x 313.2 cm instead of 200 x
-    300); a height more than `max_off` off the requested one is an error
+    image (carpet_1_2 mirrored to 3393x5248 gives 200 x 309.3 cm instead of
+    200 x 300); a height more than `max_off` off the requested one is an error
     that points to --stretch. `label` names the image in the messages
     instead of its size (--piece: 'piece t 400x300 mirrored to 400x600').
     Returns (width_cm, height_cm, distortion).

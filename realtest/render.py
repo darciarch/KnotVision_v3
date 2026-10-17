@@ -41,7 +41,7 @@ from scipy import ndimage, sparse
 DESIGNS_GLOB = "data/real_designs/*/*.bmp"
 RENDER_DIR = "data/realtest/renders"
 GEMINI_AREA = 3392 * 5056            # px of a Gemini Pro 4K output at 2:3
-JPEG_LIKE = "data/fomggggggbro/fomggggggbro.jpg"
+JPEG_LIKE = "data/carpet_1_2/carpet_1_2.jpg"
 VARIANTS = {
     # name: (shift in knots (x, y), blur sigma in px, file extension)
     "aligned": ((0.0, 0.0), 0.0, ".png"),
