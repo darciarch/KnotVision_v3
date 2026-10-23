@@ -10,3 +10,5 @@ __pycache__/
 .env
 notlar.md
 prompts/31.txt
+CLAUDE.md
+turkce_claude.md

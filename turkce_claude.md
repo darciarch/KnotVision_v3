@@ -4,6 +4,8 @@ CLAUDE.md, Claude Code'a (claude.ai/code) bu depodaki kodla çalışırken yol g
 
 `turkce_claude.md` (bu dosya), CLAUDE.md'nin geliştiricinin okuması için tam Türkçe çevirisidir; Claude yönergelerini yalnızca CLAUDE.md'den alır. CLAUDE.md'deki her değişiklik aynı adımda `turkce_claude.md`'ye çevrilerek işlenir: aynı bölümler aynı sırada, hiçbir şey eklenmez, kısaltılmaz ya da atlanmaz; kod, komutlar, bayraklar, dosya ve fonksiyon adları, konsol çıktısı ve sayılar CLAUDE.md'deki gibi kalır, kod bloklarındaki yorumlar çevrilir.
 
+`README.md`, GitHub için İngilizce genel bakıştır (aracın neden var olduğu, müşteri fotoğrafı → desen görüntüsü → tezgâh dosyası zinciri, kurulum, komutlar, sınırlar, `LICENSE`'taki MIT lisansı); gösterdiği bir komut ya da bayraktaki bir değişiklik aynı adımda ona da işlenir.
+
 ## Bu nedir
 
 `img2texcelle` (bir Python paketi, `python -m img2texcelle` olarak çalıştırılır) bitmiş bir halı deseni görüntüsünü (jpg/png) Texcelle (halı/dokuma CAD) için indeksli bir BMP ya da TIFF'e çevirir. Her palet girişi bir iplik, çıktının her pikseli tezgâhın bir noktasıdır. Bu yüzden çıktıda yalnızca palet renkleri bulunmalı; benek, tek piksellik gürültü ve kenarlarda iki renk arası karışım renkleri olmamalıdır. Kullanıcı sonuçları çıktıya yakınlaştırarak değerlendirir ve Türkçe iletişim kurar.

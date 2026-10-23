@@ -4,6 +4,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 `turkce_claude.md` is the full Turkish translation of this file, for the developer to read; Claude takes its guidance from this file only. Every change to CLAUDE.md goes into `turkce_claude.md` in the same step, translated: the same sections in the same order, nothing added, shortened or left out; code, commands, flags, file and function names, console output and numbers stay exactly as they are here, comments in code blocks are translated.
 
+`README.md` is the English overview for GitHub (why the tool exists, the chain customer photo → design image → loom file, install, the commands, limits, the MIT license in `LICENSE`); a change to a command or flag it shows goes into it in the same step.
+
 ## What this is
 
 `img2texcelle` (a Python package, run as `python -m img2texcelle`) converts a finished carpet design image (jpg/png) into an indexed BMP or TIFF for Texcelle (carpet/weaving CAD). Every palette entry is one yarn and every pixel of the output one point of the loom. So the output must contain only palette colors, with no speckles, no one-pixel noise, and no in-between blend colors at edges. The user judges results by zooming into the output, and they communicate in Turkish.
