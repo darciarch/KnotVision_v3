@@ -7,14 +7,6 @@ A customer comes with a phone photo of a carpet and wants one woven like it. Kno
 1. **Photo → design.** An image model (Google Gemini or OpenAI GPT Image) redraws the photo as a clean, flat design image: seen straight from above, flat, with solid colors and hard edges.
 2. **Design → loom file.** `img2texcelle` maps that image onto the loom's point grid and writes an indexed BMP/TIFF for **Texcelle** (carpet/weaving CAD), in which every pixel is one point of the loom and every color is one yarn.
 
-```mermaid
-flowchart LR
-    A["Customer photo<br/>angle, light, folds,<br/>background, low resolution"] -->|"gen generate<br/>Gemini / GPT Image"| B["Flat design image<br/>top-down, flat colors"]
-    B -->|"split + gen upscale<br/>(optional, more detail)"| C["Detailed quarter"]
-    B --> D["img2texcelle<br/>point grid, yarns,<br/>symmetry, cleanup"]
-    C --> D
-    D --> E["Texcelle BMP / TIFF<br/>+ yarn palette"]
-```
 
 ## Why this exists
 
